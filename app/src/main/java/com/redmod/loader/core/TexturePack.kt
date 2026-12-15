@@ -57,6 +57,7 @@ class TexturePack(val mod: ModInfo) {
         FileOutputStream(replacementFile(entry.id)).use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
         if (out !== src) out.recycle()
         src.recycle()
+        ModRepository.stampGame(mod.dir, GameTextures.installedGameVersion(context))
     }
 
     fun clear(id: String) {
@@ -67,8 +68,13 @@ class TexturePack(val mod: ModInfo) {
      * Собирает build/: по файлу на каждую текстуру игры, которую надо заменить.
      * Спрайты одного атласа вклеиваются в копию атласа (оригинал из assets
      * или замена всего атласа, если она есть).
+     *
+     * [below] — включённые паки, которые грузятся раньше этого (приоритет ниже).
+     * Плагин берёт текстуру целиком из последнего пака, поэтому в атлас этого пака
+     * сначала вклеиваются их замены, а поверх — свои. Иначе пак, сменивший один
+     * спрайт атласа, стёр бы спрайты другого пака в том же атласе.
      */
-    fun build(context: Context): BuildResult {
+    fun build(context: Context, below: List<TexturePack> = emptyList()): BuildResult {
         val catalog = TextureCatalog.byId(context)
         val ids = replacedIds()
         buildDir.deleteRecursively()
@@ -89,10 +95,16 @@ class TexturePack(val mod: ModInfo) {
 
         val manifest = StringBuilder("# EmpireForge texture pack: ${mod.name}\n")
         var files = 0
-        for ((texId, sprites) in targets) {
+        val layers = below.map { it to it.replacedIds() } + (this to ids)
+        for (texId in targets.keys) {
             val tex = catalog[texId] ?: continue
-            val base = baseBitmap(context, tex, texId in ids) ?: continue
-            if (sprites.isNotEmpty()) pasteSprites(base, tex, sprites)
+            // последний слой, заменивший атлас целиком, — основа; ниже него всё перекрыто
+            val whole = layers.indexOfLast { (_, lid) -> texId in lid }
+            val base = baseBitmap(context, tex, layers.getOrNull(whole)?.first) ?: continue
+            for ((pack, lid) in layers.drop(maxOf(whole, 0))) {
+                val sprites = lid.mapNotNull { catalog[it] }.filter { it.isSprite && it.atlasId == texId }
+                if (sprites.isNotEmpty()) pack.pasteSprites(base, tex, sprites)
+            }
 
             val file = "$texId.rgba.gz"
             writeRgba(base, File(buildDir, file))
@@ -107,13 +119,14 @@ class TexturePack(val mod: ModInfo) {
 
     data class BuildResult(val textures: Int, val replacements: Int, val skipped: List<String>)
 
-    private fun baseBitmap(context: Context, tex: TexEntry, replaced: Boolean): Bitmap? {
+    /** Основа текстуры: замена целиком из пака [from] или оригинал игры. */
+    private fun baseBitmap(context: Context, tex: TexEntry, from: TexturePack?): Bitmap? {
         val opts = BitmapFactory.Options().apply {
             inMutable = true
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val bmp = when {
-            replaced -> BitmapFactory.decodeFile(replacementFile(tex.id).absolutePath, opts)
+            from != null -> BitmapFactory.decodeFile(from.replacementFile(tex.id).absolutePath, opts)
             tex.atlasAsset != null -> GameTextures.open(context, tex.atlasAsset!!).use { BitmapFactory.decodeStream(it, null, opts) }
             else -> null
         } ?: return null
@@ -196,6 +209,21 @@ class TexturePack(val mod: ModInfo) {
                     out.write(row)
                 }
             }
+        }
+
+        /**
+         * Заголовок status.txt: "дата<TAB>ключ=значение<TAB>…" -> ключ -> значение.
+         * Дата лежит под ключом "time". Ключи: imagePatch, plugin, sprites,
+         * spriteCheck (ok / fail / pending), spriteCheckInfo.
+         */
+        fun parseHeader(header: String): Map<String, String> {
+            val parts = header.split('\t')
+            val out = linkedMapOf("time" to parts.first().trim())
+            for (p in parts.drop(1)) {
+                val i = p.indexOf('=')
+                if (i > 0) out[p.substring(0, i)] = p.substring(i + 1)
+            }
+            return out
         }
 
         /** Читает status.txt плагина: имя текстуры -> результат (inplace/swap/fail...). */

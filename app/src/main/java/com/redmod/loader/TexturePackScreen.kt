@@ -314,6 +314,8 @@ fun TexturePackScreen(
                 )
             }
 
+            gameStatus?.let { SpriteCheckBanner(TexturePack.parseHeader(it.first)) }
+
             Text(
                 "Найдено: ${filtered.size}",
                 style = MaterialTheme.typography.labelSmall,
@@ -349,6 +351,7 @@ fun TexturePackScreen(
             version = version,
             status = statusFor(e, gameStatus?.second),
             hasGameStatus = gameStatus != null,
+            mapBroken = gameStatus?.let { spriteCheckFailed(it.first) } == true,
             onChanged = { reloadReplaced() },
             onDismiss = { selected = null }
         )
@@ -427,6 +430,7 @@ private fun TextureDetailDialog(
     version: Int,
     status: String?,
     hasGameStatus: Boolean,
+    mapBroken: Boolean,
     onChanged: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -497,14 +501,14 @@ private fun TextureDetailDialog(
                 if (entry.isAtlas) Info("Атлас", "${entry.sprites} спрайтов внутри")
                 if (entry.mapUse > 0) Info("На карте", "${entry.mapUse} объектов")
                 Text(
-                    gameStatusText(status, isReplaced, hasGameStatus),
+                    gameStatusText(status, isReplaced, hasGameStatus, mapBroken),
                     style = MaterialTheme.typography.bodySmall,
                     color = status?.let { statusColor(it) } ?: MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (entry.isSprite) Hint("Спрайт будет вклеен в атлас «${entry.atlasName}» при установке пака.")
-                if (entry.mapUse > 0 && !entry.readable) Hint(
-                    "На карте (${entry.mapUse} объектов) эта текстура не заменится: она защищена от записи, " +
-                        "а функции для обхода вырезаны из сборки игры. Замена будет видна в интерфейсе."
+                if (entry.mapUse > 0 && !entry.readable && mapBroken) Hint(
+                    "На карте (${entry.mapUse} объектов) эта текстура не заменится: в этой версии игры " +
+                        "не сошлась подмена спрайтов (см. сообщение над списком). Замена будет видна в интерфейсе."
                 )
 
                 Text("Как вписать картинку", style = MaterialTheme.typography.labelLarge)
@@ -570,21 +574,74 @@ private fun statusFor(e: TexEntry, status: Map<String, String>?): String? {
 }
 
 private fun statusColor(s: String): Color = when {
-    s.startsWith("inplace") -> Color(0xFF4CAF50)
+    s.startsWith("inplace") || s.startsWith("swap+map") -> Color(0xFF4CAF50)
     s.startsWith("swap") -> Color(0xFFFFB300)
     s.startsWith("fail") -> Color(0xFFFF5252)
     else -> Color(0xFF9E9E9E)
 }
 
-private fun gameStatusText(s: String?, replaced: Boolean, hasStatus: Boolean): String = when {
+private fun gameStatusText(s: String?, replaced: Boolean, hasStatus: Boolean, mapBroken: Boolean): String = when {
     s == null && replaced && hasStatus -> "В игре: не установлена — нажмите «Установить» и перезапустите игру."
     s == null && replaced -> "В игре: ещё не проверено — установите пак и запустите игру."
     s == null -> "В игре: оригинал."
     s.startsWith("inplace") -> "В игре: заменена везде ✓"
-    s.startsWith("swap") -> "В игре: заменена только в интерфейсе, на карте остаётся старая." +
+    s.startsWith("swap+map") -> "В игре: заменена везде ✓ (на карте — через спрайты)"
+    s.startsWith("swap") && mapBroken ->
+        "В игре: заменена только в интерфейсе. На карте — старая: подмена спрайтов не сошлась с этой версией игры."
+    s.startsWith("swap") -> "В игре: заменена в интерфейсе; на карте замена пока не подтверждена." +
         (if ('\t' in s) " (" + s.substringAfter('\t') + ")" else "")
     s.startsWith("fail") -> "В игре: ошибка — " + s.substringAfter('\t', s)
     else -> "В игре: текстура ещё не загрузилась — откройте экран, где она видна."
+}
+
+private fun spriteCheckFailed(header: String): Boolean =
+    TexturePack.parseHeader(header)["spriteCheck"]?.startsWith("fail") == true
+
+/**
+ * Итог проверки спрайтов при последнем запуске игры. Подмена текстур на карте
+ * пишет ID текстуры прямо в память Unity и после обновления игры может
+ * перестать сходиться — тогда это видно здесь, а не только по старой карте.
+ */
+@Composable
+private fun SpriteCheckBanner(h: Map<String, String>) {
+    val check = h["spriteCheck"] ?: return          // плагин старше 1.0.7
+    val info = h["spriteCheckInfo"]
+    val (title, body) = when {
+        check.startsWith("fail") -> {
+            val updated = info?.contains("игра обновилась") == true
+            "Текстуры карты не заменяются в этой версии игры" to buildString {
+                append(
+                    if (updated) "Игра обновилась, и способ подмены спрайтов на карте больше не сходится с её версией Unity. "
+                    else "Плагин не смог подменить текстуру в спрайтах Unity — раскладка памяти не совпала. "
+                )
+                append("Замены в интерфейсе работают, на карте останутся старые картинки. ")
+                append("Нужна новая версия EmpireForge — сообщите разработчику текст ниже.")
+            }
+        }
+        h["imagePatch"] == "no" ->
+            "Патч интерфейса не встал" to "Замены, которые не записались в саму текстуру, в интерфейсе не видны. Подробности — в логе BepInEx."
+        else -> return                                // ok или pending — молчим
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+            val details = listOfNotNull(
+                h["time"]?.takeIf { it.isNotEmpty() }?.let { "Запуск: $it" },
+                h["plugin"]?.let { "RedModTextures $it" },
+                info
+            )
+            if (details.isNotEmpty()) Text(
+                details.joinToString("\n"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f),
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
+    }
 }
 
 // ---------- действия ----------

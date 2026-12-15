@@ -33,6 +33,11 @@ class Settings(context: Context) {
         get() = prefs.getString("pcUrl", "http://192.168.1.100:5005")!!
         set(value) = prefs.edit().putString("pcUrl", value).apply()
 
+    /** Ссылка на каталог модов (JSON, см. [Catalog]). */
+    var catalogUrl: String
+        get() = prefs.getString("catalogUrl", Catalog.DEFAULT_URL)!!.ifBlank { Catalog.DEFAULT_URL }
+        set(value) = prefs.edit().putString("catalogUrl", value.trim()).apply()
+
     /** SAF tree URI папки BepInEx/plugins загрузчика (null — не выбрана). */
     var pluginsTreeUri: String?
         get() = prefs.getString("pluginsTreeUri", null)

@@ -22,11 +22,14 @@ class ModTransfer(private val repo: ModRepository) {
 
     data class Result(val mods: List<ModInfo>, val messages: List<String>)
 
-    /** Импортирует один файл. [fileName] нужен, чтобы понять тип и имя мода. */
-    fun import(fileName: String, input: InputStream): Result {
+    /**
+     * Импортирует один файл. [fileName] нужен, чтобы понять тип и имя мода.
+     * [replace] — обновление из каталога: папка мода с тем же id заменяется, а не копируется рядом.
+     */
+    fun import(fileName: String, input: InputStream, replace: Boolean = false): Result {
         val lower = fileName.lowercase()
         return when {
-            lower.endsWith(".zip") -> importZip(input, fileName)
+            lower.endsWith(".zip") -> importZip(input, fileName, replace)
             lower.endsWith(".dll") -> {
                 val mod = repo.importDll(fileName.substringBeforeLast('.'), input.readBytes())
                 Result(listOf(mod), listOf("Импортирован DLL: ${mod.name}"))
@@ -39,7 +42,7 @@ class ModTransfer(private val repo: ModRepository) {
         }
     }
 
-    private fun importZip(input: InputStream, fileName: String): Result {
+    private fun importZip(input: InputStream, fileName: String, replace: Boolean): Result {
         // Распаковываем во временную папку: так проще разобрать структуру архива.
         val tmp = File(repo.root.parentFile ?: repo.root, ".import_${System.nanoTime()}")
         try {
@@ -66,9 +69,9 @@ class ModTransfer(private val repo: ModRepository) {
             // 1) Папки мода с mod.json (экспорт EmpireForge).
             val modDirs = tmp.walkTopDown().filter { it.isDirectory && File(it, "mod.json").exists() }.toList()
             for (dir in modDirs) {
-                val mod = repo.importFolder(dir)
+                val mod = repo.importFolder(dir, replace)
                 imported += mod
-                messages += "Импортирован мод: ${mod.name}"
+                messages += "Импортирован мод: ${mod.name} ${mod.version}"
             }
 
             // 2) Остальные .dll / .cs вне папок мода — каждый как отдельный мод.

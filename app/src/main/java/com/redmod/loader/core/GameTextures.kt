@@ -24,6 +24,7 @@ object GameTextures {
 
     const val GAME_PACKAGE = "com.SKGames.OurEmpireRemake"
     private const val DATA_ENTRY = "assets/bin/Data/data.unity3d"
+    private const val STAMP = "data.txt"
 
     private fun dir(context: Context) = File(context.filesDir, "textures")
 
@@ -52,6 +53,43 @@ object GameTextures {
     fun installedGameVersion(context: Context): String? = runCatching {
         context.packageManager.getPackageInfo(GAME_PACKAGE, 0).versionName ?: "?"
     }.getOrNull()
+
+    /** Отпечаток data.unity3d: CRC32 и размер, как в zip-записи APK. */
+    private fun stampOf(data: File): String {
+        val crc = java.util.zip.CRC32()
+        data.inputStream().use { s ->
+            val buf = ByteArray(1 shl 16)
+            while (true) { val n = s.read(buf); if (n < 0) break; crc.update(buf, 0, n) }
+        }
+        return "%08x:%d".format(crc.value, data.length())
+    }
+
+    /** Отпечаток data.unity3d установленной игры (из каталога zip, без распаковки). */
+    private fun installedStamp(context: Context): String? {
+        val info = runCatching { context.packageManager.getApplicationInfo(GAME_PACKAGE, 0) }.getOrNull() ?: return null
+        val apks = listOfNotNull(info.sourceDir) + (info.splitSourceDirs?.toList() ?: emptyList())
+        for (p in apks) {
+            val e = runCatching { java.util.zip.ZipFile(p).use { it.getEntry(DATA_ENTRY) } }.getOrNull() ?: continue
+            return "%08x:%d".format(e.crc, e.size)
+        }
+        return null
+    }
+
+    /**
+     * Каталог собран из другой версии игры, чем установлена сейчас.
+     * Каталоги без отпечатка (старые) сравниваются по версии из source.txt.
+     */
+    fun isStale(context: Context): Boolean {
+        if (!File(dir(context), "catalog.json").exists()) return false
+        val built = File(dir(context), STAMP).takeIf { it.exists() }?.readText()?.trim()
+        if (built != null) {
+            val now = installedStamp(context) ?: return false
+            return now != built
+        }
+        val from = builtFrom(context) ?: return false
+        val version = installedGameVersion(context) ?: return false
+        return from.startsWith("игра ") && from != "игра $version"
+    }
 
     /**
      * Собирает каталог. [apk] — выбранный APK/XAPK игры; null — взять из установленной игры.
@@ -83,6 +121,7 @@ object GameTextures {
             val json = CatalogBuilder(typeTrees).build(data, BitmapSink(tmp)) { text, f -> progress(text, f) }
             File(tmp, "catalog.json").writeText(json)
             File(tmp, "source.txt").writeText(source)
+            File(tmp, STAMP).writeText(stampOf(data))
 
             val target = dir(context)
             target.deleteRecursively()

@@ -27,9 +27,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -73,13 +75,16 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.redmod.loader.core.AutoCompiler
+import com.redmod.loader.core.Catalog
 import com.redmod.loader.core.CompileEngine
 import com.redmod.loader.core.Compiler
+import com.redmod.loader.core.ModDeps
 import com.redmod.loader.core.ModInfo
 import com.redmod.loader.core.ModRepository
 import com.redmod.loader.core.ModTransfer
 import com.redmod.loader.core.PcCompiler
 import com.redmod.loader.core.GameTextures
+import com.redmod.loader.core.GameWatch
 import com.redmod.loader.core.PluginsFolder
 import com.redmod.loader.core.RoslynDeviceCompiler
 import com.redmod.loader.core.Settings
@@ -98,6 +103,8 @@ private sealed interface Route {
     data class Editor(val modId: String) : Route
     data class TexturePack(val modId: String) : Route
     data object Settings : Route
+    data object Log : Route
+    data object Catalog : Route
 }
 
 @Composable
@@ -118,6 +125,9 @@ fun App() {
         mods = repo.listMods()
     }
 
+    val gameVersion = remember { GameTextures.installedGameVersion(context) }
+    val issues = remember(mods) { ModDeps.check(mods, gameVersion) }
+
     /** Полное обновление: подхватывает DLL, положенные в plugins вручную. */
     suspend fun rescan(): List<String> {
         val found = withContext(Dispatchers.IO) {
@@ -134,6 +144,26 @@ fun App() {
             if (settings.referenceFiles().isEmpty() && plugins.hasBepInEx) plugins.importRefs(settings.refsDir)
             if (plugins.isSet) plugins.updateTextureRuntime()
         }
+        val gameNews = withContext(Dispatchers.IO) {
+            runCatching { GameWatch.check(context, plugins, settings.refsDir, repo.listMods()) }.getOrElse { emptyList() }
+        }
+        if (gameNews.isNotEmpty()) report = gameNews
+        // Тихая проверка обновлений: без сети просто ничего не пишем.
+        val updates = withContext(Dispatchers.IO) {
+            val out = mutableListOf<String>()
+            runCatching { Catalog.newerRelease(BuildConfig.VERSION_NAME) }.getOrNull()?.let {
+                out += "Доступна EmpireForge ${it.version} — откройте Каталог (значок магазина), чтобы обновиться"
+            }
+            runCatching { Catalog.fetch(settings.catalogUrl) }.getOrNull()?.let { entries ->
+                val installed = repo.listMods()
+                entries.forEach { e ->
+                    val m = installed.firstOrNull { it.id == e.id } ?: return@forEach
+                    if (ModDeps.compare(e.version, m.version) > 0) out += "Обновление мода «${m.name}»: ${m.version} → ${e.version} (Каталог)"
+                }
+            }
+            out
+        }
+        if (updates.isNotEmpty()) report = report + updates
         if (settings.debugInspector) {
             withContext(Dispatchers.IO) { installBundledInspector(context, repo) }
         }
@@ -199,12 +229,33 @@ fun App() {
                 if (created.isTexturePack) route = Route.TexturePack(created.id)
             },
             onOpen = { route = if (it.isTexturePack) Route.TexturePack(it.id) else Route.Editor(it.id) },
+            issues = issues,
             onToggle = { mod, enabled ->
                 val updated = mod.copy(enabled = enabled)
                 repo.saveMeta(updated)
                 refresh()
-                scope.launch(Dispatchers.IO) {
-                    if (enabled && updated.isCompiled) plugins.install(updated) else plugins.remove(updated)
+                val all = mods
+                scope.launch {
+                    val msgs = withContext(Dispatchers.IO) {
+                        val out = mutableListOf<String>()
+                        if (!enabled) ModDeps.dependents(updated, all).forEach {
+                            out += "«${it.name}» требует «${mod.name}» — без него он не будет поставлен в игру"
+                        }
+                        // включение/выключение меняет судьбу зависящих и конфликтующих модов
+                        if (plugins.isSet) {
+                            out += if (mod.isTexturePack) plugins.syncPacks(all) else plugins.syncCode(all)
+                        }
+                        out.filter { "не поставлен" in it || "требует" in it || it.startsWith("Ошибка") }
+                    }
+                    if (msgs.isNotEmpty()) report = msgs
+                }
+            },
+            onPriority = { mod, priority ->
+                repo.setPriority(mod, priority)
+                refresh()
+                if (mod.enabled && mod.isTexturePack && plugins.isSet) {
+                    val all = mods
+                    scope.launch(Dispatchers.IO) { plugins.syncPacks(all) }
                 }
             },
             onDelete = { mod ->
@@ -216,7 +267,20 @@ fun App() {
                     refresh()
                 }
             },
-            onSettings = { route = Route.Settings }
+            onSettings = { route = Route.Settings },
+            onLog = { route = Route.Log },
+            onCatalog = { route = Route.Catalog }
+        )
+
+        Route.Log -> LogScreen(plugins = plugins, onBack = { route = Route.Mods })
+
+        Route.Catalog -> CatalogScreen(
+            mods = mods,
+            repo = repo,
+            settings = settings,
+            plugins = plugins,
+            onChanged = { refresh() },
+            onBack = { route = Route.Mods }
         )
 
         is Route.Editor -> {
@@ -280,10 +344,15 @@ private fun ModsScreen(
     onExport: (List<ModInfo>, Uri) -> Unit,
     onCreate: (String, String, String) -> Unit,
     onOpen: (ModInfo) -> Unit,
+    issues: Map<String, List<ModDeps.Issue>>,
     onToggle: (ModInfo, Boolean) -> Unit,
+    onPriority: (ModInfo, Int) -> Unit,
     onDelete: (ModInfo) -> Unit,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    onLog: () -> Unit,
+    onCatalog: () -> Unit
 ) {
+    var priorityFor by remember { mutableStateOf<ModInfo?>(null) }
     var showChooser by remember { mutableStateOf(false) }
     var newKind by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<ModInfo?>(null) }
@@ -315,11 +384,17 @@ private fun ModsScreen(
                     IconButton(onClick = onRescan) {
                         Icon(Icons.Default.Refresh, contentDescription = "Обновить список")
                     }
+                    IconButton(onClick = onCatalog) {
+                        Icon(Icons.Default.Storefront, contentDescription = "Каталог модов и обновления")
+                    }
                     IconButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) {
                         Icon(Icons.Default.Download, contentDescription = "Импорт модов")
                     }
                     IconButton(onClick = { export(mods) }, enabled = mods.isNotEmpty()) {
                         Icon(Icons.Default.Upload, contentDescription = "Экспорт всех модов")
+                    }
+                    IconButton(onClick = onLog) {
+                        Icon(Icons.Default.Description, contentDescription = "Лог игры")
                     }
                     IconButton(onClick = onSettings) {
                         Icon(Icons.Default.Tune, contentDescription = "Настройки")
@@ -356,6 +431,8 @@ private fun ModsScreen(
             items(mods, key = { it.id }) { mod ->
                 ModRow(
                     mod = mod,
+                    issues = issues[mod.id].orEmpty(),
+                    onPriority = { priorityFor = mod },
                     onOpen = { if (mod.isBinaryOnly) details = mod else onOpen(mod) },
                     onToggle = { enabled -> onToggle(mod, enabled) },
                     onExport = { export(listOf(mod)) },
@@ -426,6 +503,35 @@ private fun ModsScreen(
         )
     }
 
+    priorityFor?.let { mod ->
+        var value by remember(mod.id) { mutableStateOf(mod.priority) }
+        AlertDialog(
+            onDismissRequest = { priorityFor = null },
+            title = { Text("Приоритет: ${mod.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Моды с большим приоритетом грузятся позже и перекрывают замены остальных. " +
+                            "Зависимости всегда грузятся раньше.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(onClick = { value -= 1 }) { Text("−") }
+                        Text("$value", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 16.dp))
+                        OutlinedButton(onClick = { value += 1 }) { Text("+") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (value != mod.priority) onPriority(mod, value)
+                    priorityFor = null
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { priorityFor = null }) { Text("Отмена") } }
+        )
+    }
+
     pendingDelete?.let { mod ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
@@ -470,6 +576,8 @@ private fun InfoCard() {
 @Composable
 private fun ModRow(
     mod: ModInfo,
+    issues: List<ModDeps.Issue>,
+    onPriority: () -> Unit,
     onOpen: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onExport: () -> Unit,
@@ -501,6 +609,29 @@ private fun ModRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (ready) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (mod.isTexturePack || mod.priority != 0) {
+                        Text(
+                            "приоритет ${mod.priority}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.clickable { onPriority() }
+                        )
+                    }
+                }
+                if (mod.requires.isNotEmpty()) {
+                    Text(
+                        "нужны: " + mod.requires.joinToString(", "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                for (issue in issues) {
+                    Text(
+                        (if (issue.level == ModDeps.Level.ERROR) "⚠ " else "• ") + issue.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (issue.level == ModDeps.Level.ERROR) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.tertiary
                     )
                 }
             }
@@ -716,6 +847,7 @@ private fun EditorScreen(
 
             if (result.ok && result.dllBytes != null) {
                 repo.saveDll(mod, result.dllBytes)
+                ModRepository.stampGame(mod.dir, GameTextures.installedGameVersion(context))
                 lastDll = result.dllBytes
                 output = output + "OK: ${mod.dllFile.name} (${result.dllBytes.size} байт)"
                 output = output + result.messages
@@ -1182,7 +1314,7 @@ private fun SettingsScreen(
                     var texSource by remember { mutableStateOf(GameTextures.builtFrom(context)) }
                     Text("Каталог текстур игры", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        texSource?.let { "Собран: $it. После обновления игры сбросьте его — " +
+                        texSource?.let { "Собран: $it. После обновления игры приложение сбросит его само — " +
                             "при открытии текстур пака он соберётся заново." }
                             ?: "Ещё не собран: соберётся при открытии текстур пака.",
                         style = MaterialTheme.typography.bodySmall,

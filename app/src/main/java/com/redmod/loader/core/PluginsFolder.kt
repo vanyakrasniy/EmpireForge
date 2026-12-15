@@ -37,6 +37,11 @@ class PluginsFolder(private val context: Context, private val settings: Settings
 
     val hasBepInEx: Boolean get() = bepInEx() != null
 
+    /** Когда BepInEx последний раз пересобрал interop (0 — неизвестно). */
+    fun interopModified(): Long =
+        runCatching { bepInEx()?.findFile("interop")?.findFile("Assembly-CSharp.dll")?.lastModified() }
+            .getOrNull() ?: 0L
+
     /**
      * Копирует сборки игры (Assembly-CSharp, Il2Cpp*, UnityEngine*, BepInEx, Harmony)
      * из BepInEx/interop и BepInEx/core в [refsDir]. Возвращает текст для лога.
@@ -81,10 +86,20 @@ class PluginsFolder(private val context: Context, private val settings: Settings
         settings.pluginsTreeUri = uri.toString()
     }
 
+    /** Все моды из папки модов — для проверки зависимостей и порядка паков. */
+    private fun allMods(): List<ModInfo> = runCatching { ModRepository(settings.modsDir).listMods() }.getOrElse { emptyList() }
+
+    val gameVersion: String? get() = GameTextures.installedGameVersion(context)
+
     /** Копирует DLL мода в plugins. Возвращает текст для лога. */
     fun install(mod: ModInfo): String {
         if (mod.isTexturePack) return installPack(mod)
         val d = dir() ?: return "Папка плагинов не выбрана или недоступна (Настройки)"
+        val errors = ModDeps.blocking(mod, allMods(), gameVersion)
+        if (errors.isNotEmpty()) {
+            remove(mod)
+            return "${mod.name}: не поставлен в игру — ${errors.joinToString("; ")}"
+        }
         if (mod.isFolderPlugin) return installFolder(d, mod)
         if (!mod.dllFile.exists()) return "${mod.name}: DLL ещё не собран"
         val name = mod.dllFile.name
@@ -230,30 +245,73 @@ class PluginsFolder(private val context: Context, private val settings: Settings
         runCatching { ensureTextureRuntime(d) }
     }
 
-    /** Собирает пак и копирует его в plugins/RedModTextures/packs/<id>. */
+    /**
+     * Ставит пак [mod]. Порядок паков влияет на всех, поэтому переставляются
+     * все включённые паки: см. [syncPacks].
+     */
     fun installPack(mod: ModInfo): String {
-        val d = dir() ?: return "Папка плагинов не выбрана или недоступна (Настройки)"
-        return try {
-            val pack = TexturePack(mod)
-            val result = pack.build(context)
-            val rt = ensureTextureRuntime(d)
-            val packs = child(rt, "packs") ?: return "Не удалось создать папку packs"
-            packs.findFile(mod.id)?.delete()
-            if (result.textures == 0) return "${mod.name}: замен нет — в игру нечего ставить"
-            val target = packs.createDirectory(mod.id) ?: return "Не удалось создать папку пака"
-            pack.buildDir.listFiles()?.forEach { f ->
-                writeFile(target, f.name) { out -> f.inputStream().use { it.copyTo(out) } }
-            }
-            "Текстур пак «${mod.name}»: ${result.replacements} замен → ${result.textures} текстур в plugins/$TEXTURES_DIR"
-        } catch (e: Exception) {
-            "Ошибка установки текстур пака ${mod.name}: ${e.message}"
-        }
+        val mods = allMods().map { if (it.id == mod.id) mod else it }
+        return syncPacks(mods).firstOrNull { it.contains("«${mod.name}»") }
+            ?: "${mod.name}: текстур пак не поставлен"
     }
 
     fun removePack(mod: ModInfo): String {
-        val d = dir() ?: return ""
-        val f = d.findFile(TEXTURES_DIR)?.findFile("packs")?.findFile(mod.id) ?: return ""
-        return if (f.delete()) "Убрано из plugins: текстур пак ${mod.name}" else "Не удалось удалить текстур пак ${mod.name}"
+        if (dir() == null) return ""
+        syncPacks(allMods().filter { it.id != mod.id })
+        return "Убрано из plugins: текстур пак ${mod.name}"
+    }
+
+    /**
+     * Приводит plugins/RedModTextures/packs к включённым пакам.
+     *
+     * Плагин читает паки по алфавиту, и поздний перекрывает ранний, поэтому
+     * папки называются <номер>_<id> в порядке [ModDeps.loadOrder] (приоритет,
+     * зависимости). Атласы каждого пака собираются поверх паков ниже — замены
+     * разных спрайтов одного атласа не теряются.
+     */
+    fun syncPacks(mods: List<ModInfo>): List<String> {
+        val d = dir() ?: return listOf("Папка плагинов не выбрана или недоступна (Настройки)")
+        val messages = mutableListOf<String>()
+        val game = gameVersion
+        val issues = ModDeps.check(mods, game)
+        val wanted = ModDeps.loadOrder(mods.filter { it.enabled && it.isTexturePack }).filter { m ->
+            val errors = issues[m.id].orEmpty().filter { it.level == ModDeps.Level.ERROR }
+            if (errors.isNotEmpty()) messages += "Текстур пак «${m.name}» не поставлен: ${errors.joinToString("; ") { it.text }}"
+            errors.isEmpty() && m.isCompiled
+        }
+        val existing = d.findFile(TEXTURES_DIR)?.findFile("packs")
+        if (wanted.isEmpty()) {
+            existing?.listFiles()?.forEach { it.delete() }
+            return messages
+        }
+        return try {
+            val rt = ensureTextureRuntime(d)
+            val packs = child(rt, "packs") ?: return messages + "Не удалось создать папку packs"
+            val names = wanted.withIndex().associate { (i, m) -> m.id to "%03d_%s".format(i + 1, m.id) }
+            // старые папки (в т.ч. без номера от прежних версий) убираем
+            packs.listFiles().filter { it.name !in names.values }.forEach { it.delete() }
+            val built = mutableListOf<TexturePack>()
+            for (m in wanted) {
+                val pack = TexturePack(m)
+                val result = pack.build(context, below = built.toList())
+                built += pack
+                val name = names.getValue(m.id)
+                packs.findFile(name)?.delete()
+                if (result.textures == 0) {
+                    messages += "«${m.name}»: замен нет — в игру нечего ставить"
+                    continue
+                }
+                val target = packs.createDirectory(name) ?: throw IllegalStateException("не удалось создать $name")
+                pack.buildDir.listFiles()?.forEach { f ->
+                    writeFile(target, f.name) { out -> f.inputStream().use { it.copyTo(out) } }
+                }
+                messages += "Текстур пак «${m.name}»: ${result.replacements} замен → ${result.textures} текстур " +
+                    "в plugins/$TEXTURES_DIR (порядок ${names.getValue(m.id).substringBefore('_')})"
+            }
+            messages
+        } catch (e: Exception) {
+            messages + "Ошибка установки текстур паков: ${e.message}"
+        }
     }
 
     /** Отчёт плагина: какие текстуры применились в игре и как. null — игра ещё не запускалась. */
@@ -267,20 +325,63 @@ class PluginsFolder(private val context: Context, private val settings: Settings
         }.getOrNull()
     }
 
+    /** Лог последнего запуска игры. */
+    sealed interface LogResult {
+        data class Ok(val text: String, val modified: Long, val truncated: Boolean) : LogResult
+        data class Missing(val reason: String) : LogResult
+    }
+
+    /** Читает BepInEx/LogOutput.log (последние [maxBytes], если файл огромный). */
+    fun readGameLog(maxBytes: Int = 4 shl 20): LogResult {
+        if (root() == null) return LogResult.Missing("Папка BepInEx не выбрана или недоступна (Настройки)")
+        val b = bepInEx() ?: return LogResult.Missing(
+            "Выбрана папка plugins, а лог лежит уровнем выше. Выберите в настройках саму папку BepInEx"
+        )
+        val f = b.findFile("LogOutput.log") ?: return LogResult.Missing(
+            "LogOutput.log ещё нет: запустите игру через FusionCore"
+        )
+        return runCatching {
+            val bytes = context.contentResolver.openInputStream(f.uri)!!.use { input ->
+                val len = f.length()
+                var skip = len - maxBytes
+                while (skip > 0) { val s = input.skip(skip); if (s <= 0) break; skip -= s }
+                input.readBytes()
+            }
+            val truncated = f.length() > maxBytes
+            var text = String(bytes, Charsets.UTF_8)
+            if (truncated) text = text.substringAfter('\n')   // обрезанная первая строка
+            LogResult.Ok(text, f.lastModified(), truncated)
+        }.getOrElse { LogResult.Missing("Не удалось прочитать LogOutput.log: ${it.message}") }
+    }
+
+    /**
+     * C#-моды: включённые и без ошибок зависимостей — в plugins, остальные — оттуда.
+     * Вызывается после любого переключения: включение зависимости разблокирует
+     * зависящие моды, а включение конфликтующего — убирает их обоих.
+     */
+    fun syncCode(mods: List<ModInfo>): List<String> {
+        if (dir() == null) return emptyList()
+        return mods.filterNot { it.isTexturePack }.mapNotNull { mod ->
+            when {
+                mod.enabled && mod.isCompiled -> install(mod)
+                !mod.enabled -> remove(mod).ifEmpty { null }
+                else -> null
+            }
+        }
+    }
+
     /** Приводит plugins в соответствие со списком модов. */
     fun syncAll(mods: List<ModInfo>): String {
         if (dir() == null) return "Папка плагинов не выбрана или недоступна"
         var copied = 0
         var removed = 0
         val errors = mutableListOf<String>()
-        for (mod in mods) {
-            if (mod.enabled && mod.isCompiled) {
-                val r = install(mod)
-                if (r.startsWith("Скопировано") || r.startsWith("Текстур пак")) copied++ else errors += r
-            } else if (!mod.enabled) {
-                if (remove(mod).startsWith("Убрано")) removed++
-            }
-        }
+        val code = syncCode(mods)
+        copied += code.count { it.startsWith("Скопировано") }
+        removed += code.count { it.startsWith("Убрано") }
+        errors += code.filterNot { it.startsWith("Скопировано") || it.startsWith("Убрано") || it.isEmpty() }
+        // паки — одним проходом, в порядке загрузки
+        for (r in syncPacks(mods)) if (r.startsWith("Текстур пак «") && "не поставлен" !in r) copied++ else errors += r
         return buildString {
             append("Синхронизация: скопировано $copied, убрано $removed")
             errors.forEach { append("\n").append(it) }

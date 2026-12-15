@@ -42,7 +42,12 @@ class ModRepository(val root: File) {
             enabled = json.optBoolean("enabled", true),
             dir = dir,
             type = json.optString("type", ModInfo.TYPE_CODE),
-            pluginFolder = json.optString("pluginFolder", "")
+            pluginFolder = json.optString("pluginFolder", ""),
+            priority = json.optInt("priority", 0),
+            requires = ModDeps.readList(json, "requires"),
+            conflicts = ModDeps.readList(json, "conflicts"),
+            game = json.optString("game", ""),
+            builtFor = json.optString("builtFor", "")
         )
     } catch (e: Exception) {
         null
@@ -116,11 +121,18 @@ class ModRepository(val root: File) {
         return mod
     }
 
-    /** Папка мода (из экспортированного архива) копируется целиком под свободным id. */
-    fun importFolder(src: File): ModInfo {
+    /**
+     * Папка мода (из экспортированного архива) копируется целиком под свободным id.
+     * [replace] — обновление: мод с тем же id заменяется, включённость и приоритет сохраняются.
+     */
+    fun importFolder(src: File, replace: Boolean = false): ModInfo {
+        val old = if (replace) File(root, sanitize(src.name)).takeIf { it.isDirectory }?.let { load(it) } else null
+        old?.dir?.deleteRecursively()
         val dir = newDir(src.name)
         src.copyRecursively(dir, overwrite = true)
-        return load(dir) ?: throw IllegalStateException("не удалось прочитать mod.json в ${src.name}")
+        val mod = load(dir) ?: throw IllegalStateException("не удалось прочитать mod.json в ${src.name}")
+        if (old == null) return mod
+        return mod.copy(enabled = old.enabled, priority = old.priority).also { saveMeta(it) }
     }
 
     /** Текстур пак: mod.json + replacements/<id>.png, без исходника и DLL. */
@@ -213,7 +225,9 @@ class ModRepository(val root: File) {
     }
 
     fun saveMeta(mod: ModInfo) {
-        val json = JSONObject()
+        // Поля, которых приложение не знает, сохраняются как есть.
+        val meta = File(mod.dir, "mod.json")
+        val json = runCatching { JSONObject(meta.readText()) }.getOrElse { JSONObject() }
         json.put("name", mod.name)
         json.put("version", mod.version)
         json.put("author", mod.author)
@@ -222,8 +236,20 @@ class ModRepository(val root: File) {
         json.put("enabled", mod.enabled)
         json.put("type", mod.type)
         if (mod.isFolderPlugin) json.put("pluginFolder", mod.pluginFolder)
-        File(mod.dir, "mod.json").writeText(json.toString(2))
+        if (mod.priority != 0) json.put("priority", mod.priority) else json.remove("priority")
+        // requires/conflicts в виде объекта {"id": ">=1.0"} не переписываем в массив
+        if (json.opt("requires") !is JSONObject) putList(json, "requires", mod.requires)
+        if (json.opt("conflicts") !is JSONObject) putList(json, "conflicts", mod.conflicts)
+        if (mod.game.isNotBlank()) json.put("game", mod.game) else json.remove("game")
+        meta.writeText(json.toString(2))
     }
+
+    private fun putList(json: JSONObject, key: String, list: List<String>) {
+        if (list.isEmpty()) json.remove(key) else json.put(key, org.json.JSONArray(list))
+    }
+
+    /** Меняет приоритет мода (порядок загрузки). */
+    fun setPriority(mod: ModInfo, priority: Int) = saveMeta(mod.copy(priority = priority))
 
     fun readSource(mod: ModInfo): String =
         if (mod.sourceFile.exists()) mod.sourceFile.readText() else defaultSource(mod.assemblyName)
@@ -243,6 +269,16 @@ class ModRepository(val root: File) {
     }
 
     companion object {
+        /** Запоминает в mod.json версию игры, под которую мод только что собран. */
+        fun stampGame(dir: File, version: String?) {
+            if (version.isNullOrBlank()) return
+            val meta = File(dir, "mod.json")
+            val json = runCatching { JSONObject(meta.readText()) }.getOrElse { JSONObject() }
+            if (json.optString("builtFor") == version) return
+            json.put("builtFor", version)
+            meta.writeText(json.toString(2))
+        }
+
         const val TEMPLATE_PLUGIN = "plugin"
         const val TEMPLATE_UI = "ui"
         const val TEMPLATE_TEXTURES = "textures"

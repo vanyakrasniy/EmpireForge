@@ -25,7 +25,23 @@ data class ModInfo(
      * Все его файлы хранятся в <dir>/plugin/ и ставятся в игру той же папкой.
      * Пусто — обычный мод: один <Asm>.dll прямо в plugins.
      */
-    val pluginFolder: String = ""
+    val pluginFolder: String = "",
+    /**
+     * Порядок загрузки: из двух модов с одинаковыми заменами побеждает
+     * тот, у кого приоритет выше. Зависимости грузятся раньше в любом случае.
+     */
+    val priority: Int = 0,
+    /** Нужные моды: "id", "id>=1.2", "id 1.x" (см. [ModDeps]). */
+    val requires: List<String> = emptyList(),
+    /** Моды, с которыми этот не работает: "id" или "id<2.0". */
+    val conflicts: List<String> = emptyList(),
+    /** Версии игры, под которые сделан мод: ">=1.4, <2", "1.4.x". Пусто — любые. */
+    val game: String = "",
+    /**
+     * Версия игры, под которую мод собран (DLL скомпилирован против её сборок,
+     * замены пака выбраны по её каталогу). Пишет само приложение ([ModRepository.stampGame]).
+     */
+    val builtFor: String = ""
 ) {
     val isFolderPlugin: Boolean get() = pluginFolder.isNotEmpty()
     val pluginFilesDir: File get() = File(dir, PLUGIN_FILES)

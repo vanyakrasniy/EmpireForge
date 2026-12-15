@@ -1,7 +1,7 @@
 <h2 align="center">
-  <a href="https://github.com/vanyakrasniy/EmpireForge/releases/latest">⬇️ Скачать EmpireForge-1.0.apk</a>
+  <a href="https://github.com/vanyakrasniy/EmpireForge/releases/latest">⬇️ Скачать EmpireForge-1.1.apk</a>
 </h2>
-<p align="center">Открой ссылку с телефона → <b>Assets</b> → <code>EmpireForge-1.0.apk</code> → установи. Дальше по <a href="#-гайд-для-телефона">гайду для телефона</a>.</p>
+<p align="center">Открой ссылку с телефона → <b>Assets</b> → <code>EmpireForge-1.1.apk</code> → установи. Дальше по <a href="#-гайд-для-телефона">гайду для телефона</a>.</p>
 
 ```
                        .   *   .
@@ -31,7 +31,7 @@
 ## 📱 Гайд для телефона
 
 Что понадобится: Android-телефон (64-бит, лучше от 4 ГБ RAM), установленная
-**Our Empire Remake** и файл **`EmpireForge-1.0.apk`** ([скачать](https://github.com/vanyakrasniy/EmpireForge/releases/latest)).
+**Our Empire Remake** и файл **`EmpireForge-1.1.apk`** ([скачать](https://github.com/vanyakrasniy/EmpireForge/releases/latest)).
 ПК не нужен.
 
 ### Шаг 1. Установи FusionCore
@@ -55,7 +55,7 @@ BepInEx. EmpireForge работает с **FusionCore**, APK игры при э�
 
 ### Шаг 3. Установи EmpireForge
 
-1. Скачай `EmpireForge-1.0.apk` по ссылке выше и установи
+1. Скачай `EmpireForge-1.1.apk` по ссылке выше и установи
    (разреши установку из неизвестных источников).
 2. Открой **EmpireForge** → **Настройки** → «Папка игры (FusionCore)» →
    **Выбрать папку** → `FusionCore/com.SKGames.OurEmpireRemake/BepInEx`
@@ -89,6 +89,30 @@ BepInEx. EmpireForge работает с **FusionCore**, APK игры при э�
 
 ---
 
+## 🛒 Каталог модов и обновления
+
+Значок магазина вверху списка модов открывает **Каталог**:
+
+- **Обновление EmpireForge.** Приложение сверяет свою версию с последним релизом на GitHub и
+  может скачать и установить новый APK. Моды и настройки сохраняются. При первом обновлении
+  Android попросит разрешить установку из EmpireForge.
+- **Готовые моды.** Список берётся из [`catalog.json`](catalog.json), ссылку можно сменить на свою.
+  У установленных модов с более новой версией в каталоге появляется кнопка «Обновить».
+- **Установка по ссылке.** Прямая ссылка на `.zip` / `.dll` / `.cs`.
+
+При запуске приложение само сообщает о новой версии EmpireForge и об обновлениях установленных модов.
+
+Чтобы добавить мод в каталог, сделай «Экспорт» мода, выложи ZIP (например, в релиз на GitHub)
+и допиши запись в `catalog.json`:
+
+```json
+{ "id": "MyPack", "name": "Мой пак", "version": "1.2.0", "author": "я",
+  "description": "Новые флаги", "type": "texturepack", "game": ">=1.4",
+  "url": "https://github.com/.../MyPack-1.2.0.zip" }
+```
+
+`id` — имя папки мода внутри ZIP. По нему приложение узнаёт, что мод уже стоит.
+
 ## 💻 Сборка APK на ПК
 
 > Это нужно только тем, кто хочет менять сам EmpireForge. Игрокам достаточно
@@ -110,7 +134,7 @@ git clone https://github.com/vanyakrasniy/EmpireForge.git
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-Готовый файл: `app\build\outputs\apk\debug\EmpireForge-1.0.apk`. Дальше по
+Готовый файл: `app\build\outputs\apk\debug\EmpireForge-1.1.apk`. Дальше по
 [гайду для телефона](#-гайд-для-телефона).
 
 ---
@@ -220,8 +244,8 @@ Kotlin-приложение (Android) — редактор и менеджер C
 
 ## Установка на телефон
 
-1. Взять `app\build\outputs\apk\debug\EmpireForge-1.0.apk`.
-2. Перекинуть на телефон (USB, облако, `adb install -r EmpireForge-1.0.apk`).
+1. Взять `app\build\outputs\apk\debug\EmpireForge-1.1.apk`.
+2. Перекинуть на телефон (USB, облако, `adb install -r EmpireForge-1.1.apk`).
 3. Разрешить установку из неизвестных источников и установить.
 4. Открыть **EmpireForge** → «+» → создать мод → написать C# → «Скомпилировать».
 
@@ -275,7 +299,7 @@ BepInEx падает на генерации interop — нужен более �
 ### Приложение
 
 ```powershell
-.\build.ps1            # WASM + APK, app/build/outputs/apk/debug/EmpireForge-1.0.apk
+.\build.ps1            # WASM + APK, app/build/outputs/apk/debug/EmpireForge-1.1.apk
 .\build.ps1 -SkipWasm  # только APK (быстро, если assets/compiler уже собран)
 ```
 

@@ -21,6 +21,17 @@
 //
 // Итог пишется в BepInEx/plugins/RedModTextures/status.txt — приложение
 // показывает его в окне текстур-пака.
+//
+// Самопроверка спрайтов (SpriteCheck): при каждом запуске плагин один раз
+// пробует перенаправить реальный спрайт игры на пробную текстуру и сразу
+// возвращает как было. Итог — в заголовке status.txt (spriteCheck=ok/fail,
+// spriteCheckInfo=...): если после обновления игры раскладка нативного Sprite
+// поменялась, приложение покажет это, а не будет молча ничего не менять.
+// Последняя рабочая раскладка хранится в RedModTextures/sprite_layout.txt.
+//
+// SpriteFactory — замена вырезанного Sprite.Create (клон спрайта-шаблона
+// со своей текстурой). Проверка: создать пустой файл
+// RedModTextures/spritetest — итог появится в status.txt (spriteFactory=...).
 
 using System;
 using System.Collections.Generic;
@@ -39,9 +50,11 @@ using UnityEngine.UI;
 
 namespace RedModTextures
 {
-    [BepInPlugin("com.redmod.textures", "RedMod Texture Packs", "1.0.5")]
+    [BepInPlugin("com.redmod.textures", "RedMod Texture Packs", Version)]
     public class TexturesPlugin : BasePlugin
     {
+        public const string Version = "1.0.7";
+
         public override void Load()
         {
             try
@@ -50,7 +63,7 @@ namespace RedModTextures
             }
             catch (Exception e) { Log.LogError("[Textures] init: " + e); return; }
 
-            if (Engine.Count == 0)
+            if (Engine.Count == 0 && !File.Exists(Path.Combine(Engine.Root, "spritetest")))
             {
                 Log.LogInfo("[Textures] нет включённых паков");
                 return;
@@ -528,12 +541,15 @@ namespace RedModTextures
                         BadTextures.Add(kv.Key);
                         SpriteStatus = "не найдено поле текстуры в Sprite (" + orig.name + ")";
                         Log.LogWarning("[Textures] " + SpriteStatus);
+                        MarkMap(orig.name, "swap\tкарта: не найдено поле текстуры в Sprite");
+                        WriteStatus();
                         continue;
                     }
                     SpriteOffsets[kv.Key] = offs;
                     Log.LogInfo("[Textures] " + orig.name + ": ID текстуры в Sprite по смещениям " + string.Join(",", offs));
                 }
 
+                int groupDone = 0;
                 foreach (var sp in kv.Value)
                 {
                     var p = sp.m_CachedPtr;
@@ -551,7 +567,9 @@ namespace RedModTextures
                     Patched[p] = new PatchedSprite { Sprite = sp, Orig = kv.Key, Offsets = offs, Written = replId };
                     fresh.Add(sp.Pointer);
                     done++;
+                    groupDone++;
                 }
+                if (groupDone > 0) MarkMap(orig.name, "swap+map");
             }
 
             if (done > 0)
@@ -562,6 +580,14 @@ namespace RedModTextures
                 WriteStatus();
             }
             return done;
+        }
+
+        // Итог по карте для пака: swap+map — спрайты (а с ними карта) рисуют замену.
+        private static void MarkMap(string texName, string result)
+        {
+            Entry e;
+            if (texName != null && Entries.TryGetValue(texName, out e) && e.Result != null && e.Result.StartsWith("swap"))
+                e.Result = result;
         }
 
         // Смещения, где ID оригинала есть у всех спрайтов группы; хотя бы одно
@@ -664,12 +690,393 @@ namespace RedModTextures
                 var sb = new StringBuilder();
                 sb.Append("# ").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"))
                   .Append("\timagePatch=").Append(ImagePatched ? "ok" : "no")
-                  .Append("\tsprites=").Append(SpriteStatus ?? "-").Append('\n');
+                  .Append("\tplugin=").Append(TexturesPlugin.Version)
+                  .Append("\tsprites=").Append(SpriteStatus ?? "-")
+                  .Append("\tspriteCheck=").Append(SpriteCheck.State ?? "pending");
+                if (SpriteCheck.Info != null)
+                    sb.Append("\tspriteCheckInfo=").Append(SpriteCheck.Info.Replace('\t', ' ').Replace('\n', ' '));
+                if (SpriteFactory.TestResult != null) sb.Append("\tspriteFactory=").Append(SpriteFactory.TestResult);
+                sb.Append('\n');
                 foreach (var e in Entries.Values)
                     sb.Append(e.Name).Append('\t').Append(e.Result ?? "pending").Append('\n');
                 System.IO.File.WriteAllText(Path.Combine(Root, "status.txt"), sb.ToString(), Encoding.UTF8);
             }
             catch (Exception ex) { Log.LogWarning("[Textures] status: " + ex.Message); }
+        }
+    }
+
+    /// <summary>
+    /// Замена вырезанного Sprite.Create.
+    ///
+    /// Нативный Sprite.Create в сборке игры вырезан вместе с icall, поэтому
+    /// новый спрайт делается клонированием существующего (Object.Instantiate)
+    /// и записью ID нужной текстуры в нативный объект клона. Клон свой —
+    /// оригинал и другие спрайты атласа не меняются.
+    ///
+    /// Ограничение: геометрия (вершины и UV) берётся у шаблона и не меняется.
+    /// Поэтому Create работает, только если среди загруженных спрайтов есть
+    /// шаблон с тем же rect, pivot и pixelsPerUnit на текстуре того же размера.
+    /// Иначе возвращается null, причина — в LastError.
+    /// </summary>
+    public static class SpriteFactory
+    {
+        public static string LastError;
+
+        // Раскладка нативного Sprite одна на сборку — смещения находим один раз.
+        private static List<int> _texOffsets;
+        private const int ScanBytes = 2048;
+
+        /// Аналог Sprite.Create(texture, rect, pivot, pixelsPerUnit); pivot — нормализованный (0..1).
+        public static Sprite Create(Texture2D texture, Rect rect, Vector2 pivot, float pixelsPerUnit = 100f)
+        {
+            LastError = null;
+            if (texture == null) { LastError = "texture == null"; return null; }
+            var template = FindTemplate(texture.width, texture.height, rect, pivot, pixelsPerUnit);
+            if (template == null)
+            {
+                LastError = "нет загруженного спрайта-шаблона с rect " + rect + ", pivot " + pivot +
+                            ", ppu " + pixelsPerUnit + " на текстуре " + texture.width + "x" + texture.height;
+                return null;
+            }
+            return CloneWithTexture(template, texture);
+        }
+
+        /// Копия спрайта template, которая рисуется текстурой texture.
+        /// texture должна повторять раскладку текстуры шаблона (тот же размер, тот же rect).
+        public static Sprite CloneWithTexture(Sprite template, Texture2D texture)
+        {
+            LastError = null;
+            if (template == null || texture == null) { LastError = "template или texture == null"; return null; }
+
+            Texture2D origTex;
+            try { origTex = template.texture; } catch (Exception e) { LastError = "template.texture: " + e.Message; return null; }
+            if (origTex == null) { LastError = "у шаблона нет текстуры"; return null; }
+
+            Sprite clone;
+            // через Object, чтобы не попасть в generic Instantiate<T> (у Il2CppInterop он капризнее)
+            try { clone = UnityEngine.Object.Instantiate((UnityEngine.Object)template).TryCast<Sprite>(); }
+            catch (Exception e) { LastError = "Instantiate: " + e.Message; return null; }
+            if (clone == null) { LastError = "Instantiate вернул не Sprite"; return null; }
+
+            clone.name = template.name + " (redmod)";
+            clone.hideFlags = HideFlags.DontUnloadUnusedAsset;
+
+            if (texture.Pointer == origTex.Pointer) return clone;
+
+            int origId = origTex.GetInstanceID(), newId = texture.GetInstanceID();
+            var p = clone.m_CachedPtr;
+            if (p == IntPtr.Zero) { Fail(clone, "у клона нет нативного объекта"); return null; }
+
+            string why;
+            if (_texOffsets == null) _texOffsets = FindTextureOffsets(clone, origTex, texture, origId, newId, out why);
+            if (_texOffsets == null) { Fail(clone, "не найдено поле текстуры в Sprite"); return null; }
+
+            foreach (var o in _texOffsets)
+            {
+                if (Marshal.ReadInt32(p, o) != origId) { Fail(clone, "раскладка Sprite не совпала (смещение " + o + ")"); return null; }
+            }
+            foreach (var o in _texOffsets) Marshal.WriteInt32(p, o, newId);
+
+            Texture2D now = null;
+            try { now = clone.texture; } catch { }
+            if (now == null || now.Pointer != texture.Pointer) { Fail(clone, "после записи sprite.texture не стал новой текстурой"); return null; }
+
+            // шаблон должен остаться как был
+            Texture2D still = null;
+            try { still = template.texture; } catch { }
+            if (still == null || still.Pointer != origTex.Pointer)
+            {
+                LastError = "запись задела шаблон — клон делит с ним данные";
+                foreach (var o in _texOffsets) Marshal.WriteInt32(p, o, origId);
+                _texOffsets = null;
+                UnityEngine.Object.Destroy(clone);
+                return null;
+            }
+            return clone;
+        }
+
+        private static void Fail(Sprite clone, string why)
+        {
+            LastError = why;
+            try { UnityEngine.Object.Destroy(clone); } catch { }
+        }
+
+        // Пробуем смещения, где лежит ID старой текстуры. Каждая пробная запись
+        // сразу откатывается, так что годится и для живого спрайта игры.
+        internal static List<int> FindTextureOffsets(Sprite clone, Texture2D origTex, Texture2D newTex, int origId, int newId, out string why)
+        {
+            why = null;
+            var p = clone.m_CachedPtr;
+            if (p == IntPtr.Zero) { why = "у спрайта нет нативного объекта"; return null; }
+            var texHeader = origTex.m_CachedPtr;
+            var candidates = new List<int>();
+            for (int o = 0; o < ScanBytes; o += 4)
+            {
+                var a = p + o;
+                if ((long)a >= (long)texHeader && (long)a < (long)texHeader + 64) continue;
+                if (Marshal.ReadInt32(a) == origId) candidates.Add(o);
+            }
+            if (candidates.Count == 0) { why = "ID текстуры не найден в первых " + ScanBytes + " байтах Sprite"; return null; }
+
+            // все кандидаты сразу (у спрайта ID может храниться в двух местах: m_RD и атлас)
+            foreach (var o in candidates) Marshal.WriteInt32(p, o, newId);
+            Texture2D now = null;
+            try { now = clone.texture; } catch { }
+            foreach (var o in candidates) Marshal.WriteInt32(p, o, origId);
+            if (now == null || now.Pointer != newTex.Pointer)
+            {
+                why = "запись ID по смещениям " + string.Join(",", candidates) + " не переключила sprite.texture";
+                return null;
+            }
+
+            // лишние совпадения (случайные числа, равные ID) отбрасываем:
+            // оставляем смещения, без которых sprite.texture не переключается
+            var needed = new List<int>(candidates);
+            foreach (var o in candidates)
+            {
+                var rest = needed.FindAll(x => x != o);
+                if (rest.Count == 0) continue;
+                foreach (var r in rest) Marshal.WriteInt32(p, r, newId);
+                Texture2D t = null;
+                try { t = clone.texture; } catch { }
+                foreach (var r in rest) Marshal.WriteInt32(p, r, origId);
+                if (t != null && t.Pointer == newTex.Pointer) needed = rest;
+            }
+            Engine.Log?.LogInfo("[Textures] ID текстуры в Sprite по смещениям " + string.Join(",", needed));
+            return needed;
+        }
+
+        private static Sprite FindTemplate(int texW, int texH, Rect rect, Vector2 pivot, float ppu)
+        {
+            var all = Resources.FindObjectsOfTypeAll(Il2CppType.Of<Sprite>());
+            for (int i = 0; i < all.Length; i++)
+            {
+                var sp = all[i].TryCast<Sprite>();
+                if (sp == null) continue;
+                try
+                {
+                    var t = sp.texture;
+                    if (t == null || t.width != texW || t.height != texH) continue;
+                    if (!Same(sp.rect, rect) || Math.Abs(sp.pixelsPerUnit - ppu) > 0.01f) continue;
+                    var r = sp.rect;
+                    var pv = sp.pivot;   // в пикселях от угла rect
+                    if (Math.Abs(pv.x / r.width - pivot.x) > 0.001f || Math.Abs(pv.y / r.height - pivot.y) > 0.001f) continue;
+                    return sp;
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        private static bool Same(Rect a, Rect b)
+        {
+            return Math.Abs(a.x - b.x) < 0.5f && Math.Abs(a.y - b.y) < 0.5f &&
+                   Math.Abs(a.width - b.width) < 0.5f && Math.Abs(a.height - b.height) < 0.5f;
+        }
+
+        // Проверка на телефоне: если есть файл RedModTextures/spritetest, один раз
+        // делает спрайт на свою текстуру и пишет итог в status.txt.
+        private static bool _tested;
+        public static string TestResult;
+
+        public static void SelfTestIfRequested()
+        {
+            if (_tested) return;
+            if (!System.IO.File.Exists(Path.Combine(Engine.Root, "spritetest"))) { _tested = true; return; }
+
+            var all = Resources.FindObjectsOfTypeAll(Il2CppType.Of<Sprite>());
+            Sprite template = null;
+            for (int i = 0; i < all.Length && template == null; i++)
+            {
+                var sp = all[i].TryCast<Sprite>();
+                try { if (sp != null && sp.texture != null && sp.texture.width <= 4096) template = sp; } catch { }
+            }
+            if (template == null) return;   // сцена ещё не загрузилась — попробуем позже
+            _tested = true;
+
+            try
+            {
+                var src = template.texture;
+                var tex = new Texture2D(src.width, src.height, TextureFormat.RGBA32, false);
+                tex.name = "redmod spritetest";
+                tex.hideFlags = HideFlags.DontUnloadUnusedAsset;
+
+                var r = template.rect;
+                var pv = template.pivot;
+                var made = Create(tex, r, new Vector2(pv.x / r.width, pv.y / r.height), template.pixelsPerUnit);
+                if (made == null) TestResult = "fail: " + LastError;
+                else if (made.texture.Pointer != tex.Pointer) TestResult = "fail: texture не та";
+                else if (template.texture.Pointer != src.Pointer) TestResult = "fail: шаблон изменился";
+                else if (!Same(made.rect, r)) TestResult = "fail: rect " + made.rect;
+                else TestResult = "ok (" + template.name + " " + r.width + "x" + r.height + ")";
+            }
+            catch (Exception e) { TestResult = "fail: " + e.Message; }
+
+            Engine.Log.LogInfo("[Textures] SpriteFactory тест: " + TestResult);
+            Engine.WriteStatus();
+        }
+    }
+
+    /// <summary>
+    /// Проверка при старте: сходится ли раскладка нативного Sprite в этой
+    /// сборке игры. Подмена текстур на карте пишет instanceID замены прямо
+    /// в память Sprite — после обновления Unity поле может переехать, и тогда
+    /// на карте ничего не поменяется. Здесь это ловится заранее и пишется
+    /// в status.txt, чтобы приложение показало понятное сообщение.
+    ///
+    /// Проверка ничего не ломает: пробная запись в спрайт игры откатывается
+    /// в том же кадре, а пробная текстура — своя.
+    /// </summary>
+    internal static class SpriteCheck
+    {
+        public static string State;   // null — ещё не проверено; ok / fail
+        public static string Info;    // пояснение для приложения
+        public static List<int> Offsets;
+
+        private const int MaxProbes = 6;
+        private static Texture2D _probe;
+
+        public static void RunOnce()
+        {
+            if (State != null) return;
+
+            var sprites = Candidates();
+            if (sprites.Count == 0) return;   // сцена ещё не загрузилась — попробуем позже
+
+            if (_probe == null)
+            {
+                _probe = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                _probe.name = "redmod spritecheck";
+                _probe.hideFlags = HideFlags.DontUnloadUnusedAsset;
+            }
+            int probeId = _probe.GetInstanceID();
+
+            int ok = 0;
+            string firstWhy = null;
+            var seen = new List<string>();
+            foreach (var sp in sprites)
+            {
+                Texture2D orig;
+                try { orig = sp.texture; } catch { continue; }
+                if (orig == null) continue;
+                string why;
+                List<int> offs;
+                try { offs = SpriteFactory.FindTextureOffsets(sp, orig, _probe, orig.GetInstanceID(), probeId, out why); }
+                catch (Exception e) { offs = null; why = e.Message; }
+
+                // спрайт игры должен остаться как был
+                Texture2D after = null;
+                try { after = sp.texture; } catch { }
+                if (after == null || after.Pointer != orig.Pointer)
+                {
+                    offs = null;
+                    why = "после проверки спрайт не вернулся к оригиналу";
+                }
+
+                if (offs == null) { if (firstWhy == null) firstWhy = why; continue; }
+                ok++;
+                var key = string.Join(",", offs);
+                if (!seen.Contains(key)) seen.Add(key);
+                if (Offsets == null) Offsets = offs;
+            }
+
+            // Application.unityVersion/version в интеропе вырезаны — сборку
+            // узнаём по размерам нативных библиотек: меняются при любом обновлении.
+            var unity = LibSize("libunity.so");
+            var game = LibSize("libil2cpp.so");
+            var prev = LoadLayout();
+            var build = "libunity " + unity + ", libil2cpp " + game;
+
+            if (ok > 0)
+            {
+                State = "ok";
+                Info = "смещения " + string.Join(" / ", seen) + "; " + ok + " из " + sprites.Count + " спрайтов; " + build;
+                if (prev != null && prev[2] != string.Join(",", Offsets))
+                    Info += "; раньше были " + prev[2] + " — раскладка сменилась, найдена заново";
+                SaveLayout(unity, game, Offsets);
+            }
+            else
+            {
+                State = "fail";
+                Info = (firstWhy ?? "неизвестно") + "; " + build;
+                if (prev != null && (prev[0] != unity || prev[1] != game))
+                    Info += "; игра обновилась: раньше работало на libunity " + prev[0] + ", libil2cpp " + prev[1] + " (смещения " + prev[2] + ")";
+                else if (prev != null)
+                    Info += (unity == "?" && game == "?" ? "; раньше работало" : "; на этой же сборке раньше работало") +
+                            " (смещения " + prev[2] + ")";
+            }
+
+            Engine.Log.LogInfo("[Textures] проверка спрайтов: " + State + " — " + Info);
+            Engine.WriteStatus();
+        }
+
+        // До MaxProbes спрайтов на разных текстурах; сначала те, что на карте (SpriteRenderer).
+        private static List<Sprite> Candidates()
+        {
+            var list = new List<Sprite>();
+            var texs = new HashSet<IntPtr>();
+            Action<Sprite> add = sp =>
+            {
+                if (sp == null || list.Count >= MaxProbes) return;
+                try
+                {
+                    var t = sp.texture;
+                    if (t == null || sp.m_CachedPtr == IntPtr.Zero || !texs.Add(t.Pointer)) return;
+                    list.Add(sp);
+                }
+                catch { }
+            };
+
+            var srs = Resources.FindObjectsOfTypeAll(Il2CppType.Of<SpriteRenderer>());
+            for (int i = 0; i < srs.Length && list.Count < MaxProbes; i++)
+            {
+                var sr = srs[i].TryCast<SpriteRenderer>();
+                Sprite sp = null;
+                try { sp = sr == null ? null : sr.sprite; } catch { }
+                add(sp);
+            }
+            if (list.Count == 0)
+            {
+                var all = Resources.FindObjectsOfTypeAll(Il2CppType.Of<Sprite>());
+                for (int i = 0; i < all.Length && list.Count < MaxProbes; i++) add(all[i].TryCast<Sprite>());
+            }
+            return list;
+        }
+
+        private static string LayoutFile => Path.Combine(Engine.Root, "sprite_layout.txt");
+
+        // unity<TAB>игра<TAB>смещения — последняя раскладка, на которой проверка прошла
+        private static string[] LoadLayout()
+        {
+            try
+            {
+                if (!System.IO.File.Exists(LayoutFile)) return null;
+                var p = System.IO.File.ReadAllText(LayoutFile, Encoding.UTF8).Trim().Split('\t');
+                return p.Length >= 3 ? p : null;
+            }
+            catch { return null; }
+        }
+
+        private static void SaveLayout(string unity, string game, List<int> offs)
+        {
+            try { System.IO.File.WriteAllText(LayoutFile, unity + "\t" + game + "\t" + string.Join(",", offs), Encoding.UTF8); }
+            catch (Exception e) { Engine.Log.LogWarning("[Textures] sprite_layout: " + e.Message); }
+        }
+
+        // Размер загруженной библиотеки по /proc/self/maps; "?" если не нашлась.
+        private static string LibSize(string lib)
+        {
+            try
+            {
+                foreach (var line in System.IO.File.ReadLines("/proc/self/maps"))
+                {
+                    if (!line.EndsWith("/" + lib)) continue;
+                    var path = line.Substring(line.IndexOf('/'));
+                    if (System.IO.File.Exists(path)) return new FileInfo(path).Length.ToString();
+                }
+            }
+            catch { }
+            return "?";
         }
     }
 
@@ -686,6 +1093,18 @@ namespace RedModTextures
             if (Time.realtimeSinceStartup < _next) return;
             // первые полторы минуты сканируем часто: игра догружает сцены
             _next = Time.realtimeSinceStartup + (Time.realtimeSinceStartup < 90f ? 2f : 8f);
+
+            try { SpriteCheck.RunOnce(); }
+            catch (Exception e)
+            {
+                SpriteCheck.State = "fail";
+                SpriteCheck.Info = "проверка упала: " + e.Message;
+                Engine.Log.LogWarning("[Textures] spritecheck: " + e);
+                Engine.WriteStatus();
+            }
+
+            try { SpriteFactory.SelfTestIfRequested(); }
+            catch (Exception e) { Engine.Log.LogWarning("[Textures] spritetest: " + e.Message); }
 
             try { Engine.KeepReplacementsAlive(); }
             catch (Exception e) { Engine.Log.LogWarning("[Textures] keep: " + e.Message); }
