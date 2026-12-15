@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>redMOD compiler</title>
+    <base href="./" />
+</head>
+<body>
+    <div id="app">Загрузка компилятора…</div>
+
+    <script src="_framework/blazor.webassembly.js"></script>
+    <script>
+        window.__redmodReady = false;
+
+        window.redmodMarkReady = function () {
+            window.__redmodReady = true;
+        };
+
+        // Регистрирует reference-сборки один раз на сессию страницы.
+        // Встроенные в APK DLL (assets/refs) страница забирает сама через
+        // WebViewAssetLoader — так 20 МБ не гоняются строкой через evaluateJavascript.
+        // В req.refs остаются только пользовательские DLL из files/refs.
+        window.redmodSetRefs = function (jsonStr) {
+            var req;
+            try { req = JSON.parse(jsonStr); } catch (e) { return; }
+
+            function reply(obj) {
+                if (window.AndroidBridge && window.AndroidBridge.onRefsResult) {
+                    AndroidBridge.onRefsResult(req.id, JSON.stringify(obj));
+                }
+            }
+
+            if (!window.DotNet) {
+                reply({ ok: false, message: "WASM runtime ещё не загружен" });
+                return;
+            }
+
+            function toBase64(buffer) {
+                var bytes = new Uint8Array(buffer);
+                var chunks = [];
+                var step = 0x8000;
+                for (var i = 0; i < bytes.length; i += step) {
+                    chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + step)));
+                }
+                return btoa(chunks.join(""));
+            }
+
+            (async function () {
+                var refs = [];
+                var base = req.refsBase || "./refs/";
+                var names = req.assets || [];
+                for (var i = 0; i < names.length; i++) {
+                    var r = await fetch(base + encodeURIComponent(names[i]));
+                    if (!r.ok) throw new Error("ref " + names[i] + ": HTTP " + r.status);
+                    refs.push({ name: names[i], base64: toBase64(await r.arrayBuffer()) });
+                }
+                var extra = req.refs || [];
+                for (var j = 0; j < extra.length; j++) refs.push(extra[j]);
+
+                var res = await DotNet.invokeMethodAsync('RedModCompiler', 'SetReferences',
+                    JSON.stringify({ refs: refs }));
+                var parsed;
+                try { parsed = JSON.parse(res); } catch (e) { parsed = { ok: false, message: "bad response" }; }
+                reply(parsed);
+            })().catch(function (err) {
+                reply({ ok: false, message: "WASM error: " + err });
+            });
+        };
+
+        window.redmodCompile = function (jsonStr) {
+            var req;
+            try { req = JSON.parse(jsonStr); } catch (e) { return; }
+
+            function reply(obj) {
+                if (window.AndroidBridge && window.AndroidBridge.onResult) {
+                    AndroidBridge.onResult(req.id, JSON.stringify(obj));
+                }
+            }
+
+            if (!window.DotNet) {
+                reply({ ok: false, messages: ["WASM runtime ещё не загружен"] });
+                return;
+            }
+
+            DotNet.invokeMethodAsync('RedModCompiler', 'Compile', jsonStr)
+                .then(function (res) {
+                    var parsed;
+                    try { parsed = JSON.parse(res); } catch (e) { parsed = { ok: false, messages: ["bad response"] }; }
+                    reply(parsed);
+                })
+                .catch(function (err) {
+                    reply({ ok: false, messages: ["WASM error: " + err] });
+                });
+        };
+    </script>
+</body>
+</html>

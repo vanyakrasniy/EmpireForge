@@ -1,0 +1,30 @@
+# Gradle / Android
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+captures/
+.cxx/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# .NET
+bin/
+obj/
+
+# OS
+Thumbs.db
+.DS_Store
+publish/
+
+# Файлы игры Our Empire Remake (контент разработчика): не публикуются,
+# генерируются локально, см. README «Обновление interop-сборок» и «Обновление каталога текстур»
+app/src/main/assets/refs/
+app/src/main/assets/textures/
+
+# Дубликаты от Проводника
+* - Copy*

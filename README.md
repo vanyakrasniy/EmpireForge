@@ -1,0 +1,330 @@
+```
+                       .   *   .
+                    _/\_/\_/\_/\_
+                    \___________/
+ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ ███████╗ ███╗   ███╗ ██████╗  ██╗ ██████╗  ███████╗
+ ██╔════╝ ████╗ ████║ ██╔══██╗ ██║ ██╔══██╗ ██╔════╝
+ █████╗   ██╔████╔██║ ██████╔╝ ██║ ██████╔╝ █████╗  
+ ██╔══╝   ██║╚██╔╝██║ ██╔═══╝  ██║ ██╔══██╗ ██╔══╝  
+ ███████╗ ██║ ╚═╝ ██║ ██║      ██║ ██║  ██║ ███████╗
+ ╚══════╝ ╚═╝     ╚═╝ ╚═╝      ╚═╝ ╚═╝  ╚═╝ ╚══════╝
+
+      ███████╗  ██████╗  ██████╗   ██████╗  ███████╗
+      ██╔════╝ ██╔═══██╗ ██╔══██╗ ██╔════╝  ██╔════╝
+      █████╗   ██║   ██║ ██████╔╝ ██║  ███╗ █████╗  
+      ██╔══╝   ██║   ██║ ██╔══██╗ ██║   ██║ ██╔══╝  
+      ██║      ╚██████╔╝ ██║  ██║ ╚██████╔╝ ███████╗
+      ╚═╝       ╚═════╝  ╚═╝  ╚═╝  ╚═════╝  ╚══════╝
+ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+       -=[ кузница модов для  OUR EMPIRE REMAKE ]=-
+```
+
+<h1 align="center">EmpireForge</h1>
+<p align="center">Мод лоадер и редактор C#-модов для <b>Our Empire Remake</b> прямо на телефоне</p>
+
+## 🚀 Быстрый старт
+
+### 1. Скачать
+
+```powershell
+git clone https://github.com/vanyakrasniy/EmpireForge.git
+```
+
+Или зелёная кнопка **Code → Download ZIP** вверху страницы.
+
+> Готового APK в релизах нет: в него встраиваются файлы игры, а их выкладывать
+> нельзя. Поэтому приложение один раз собирается у себя на ПК.
+
+### 2. Подготовить файлы игры (один раз)
+
+1. Достань APK Our Empire Remake со своего телефона
+   (`adb shell pm path com.SKGames.OurEmpireRemake`, затем `adb pull`).
+2. Сгенерируй interop-сборки в `app/src/main/assets/refs/`:
+   раздел [«Обновление interop-сборок игры»](#обновление-interop-сборок-игры-assetsrefs).
+3. (Для текстур паков) собери каталог текстур в `app/src/main/assets/textures/`:
+   раздел [«Обновление каталога текстур»](#обновление-каталога-текстур-assetstextures).
+
+### 3. Собрать APK
+
+Нужны JDK 17 и Android SDK (подробнее в разделе [«Сборка»](#сборка)).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+Готовый файл: `app\build\outputs\apk\debug\app-debug.apk`. Перекинь его на
+телефон и установи (разреши установку из неизвестных источников).
+
+### 4. Поставить BepInEx в игру
+
+1. Установи **FusionCore** и добавь в него Our Empire Remake.
+2. Запусти игру через FusionCore один раз: появится папка
+   `/storage/emulated/0/FusionCore/com.SKGames.OurEmpireRemake/BepInEx/`.
+
+### 5. Первый мод
+
+1. Открой **EmpireForge** → **Настройки** → «Папка плагинов игры» →
+   **Выбрать папку** → `.../BepInEx/plugins`.
+2. На главном экране нажми **«+»** и выбери шаблон (мод, «Панель UI» или «Текстур пак»).
+3. Напиши код → **«Скомпилировать»**.
+4. Включи мод переключателем: DLL скопируется в `BepInEx/plugins`.
+5. Перезапусти игру через FusionCore. Готово!
+
+Как писать моды: **[docs/MODDING.md](docs/MODDING.md)**, примеры в [examples/](examples).
+
+---
+
+## О проекте
+
+Kotlin-приложение (Android) — редактор и менеджер C#-модов для игры **Our Empire Remake**
+(`com.SKGames.OurEmpireRemake`).
+
+> **Файлы игры в репозиторий не входят.** `app/src/main/assets/refs/` (interop-сборки)
+> и `app/src/main/assets/textures/` (каталог текстур) сгенерированы из APK игры и
+> принадлежат её разработчику. Перед сборкой создай их у себя по разделам
+> «Обновление interop-сборок игры» и «Обновление каталога текстур» ниже.
+
+Приложение позволяет:
+
+* создавать/редактировать C#-исходники модов прямо на телефоне;
+* компилировать их в `.dll`;
+* складывать результат в папку модов;
+* компилировать **против реальных типов игры**: в APK встроены interop-сборки
+  `Assembly-CSharp.dll`, `Il2Cppmscorlib.dll`, `UnityEngine*.dll`, `BepInEx 6`,
+  сгенерированные из `libil2cpp.so` + `global-metadata.dat` именно этого билда
+  (Cpp2IL + Il2CppInterop).
+
+## Документация
+
+* **[docs/MODDING.md](docs/MODDING.md)** — полный гайд по написанию модов:
+  синтаксис C#, правила IL2CPP, BepInEx/Unity/Harmony API, API игры,
+  ограничения этой сборки Unity, отладка и установка.
+* **[examples/EconomyEditor](examples/EconomyEditor/README.md)** — рабочий мод
+  с панелью экономики.
+* **[examples/TexturePacks](examples/TexturePacks/README.md)** — текстур паки:
+  «Новый мод» → «Текстур пак» открывает все 333 текстуры и 1696 спрайтов
+  атласов игры (превью, поиск, фильтры) и позволяет заменить любую своей
+  картинкой. В игре их подменяет встроенный плагин `RedModTextures`.
+* **[examples/UiShowcase](examples/UiShowcase/README.md)** — витрина **RedUI**,
+  UI-фреймворка для модов: окна, вкладки, слайдеры, поле ввода, прокрутка,
+  диалоги, графики, темы. Шаблон «Панель UI» создаёт такой же мод.
+* **[examples/UiInspector](examples/UiInspector/README.md)** — отладочный
+  инспектор UI: тап по элементу показывает его свойства и поле в коде игры.
+  Включается в приложении: Настройки → Отладка → UI Inspector.
+
+---
+
+## Архитектура
+
+```
+┌──────────────────────────── Android ────────────────────────────┐
+│  Kotlin + Jetpack Compose                                       │
+│   ├─ список модов / редактор C# / настройки                     │
+│   ├─ ModRepository ......... папка mods/                        │
+│   ├─ PcCompiler ............ HTTP → ПК-компилятор               │
+│   └─ RoslynDeviceCompiler .. WebView + .NET WASM (Roslyn)       │
+└─────────────────────────────────────────────────────────────────┘
+            │                                  ▲
+            │ HTTP /compile                    │ assets/compiler/*
+            ▼                                  │
+┌───────────────────────┐          ┌──────────────────────────────┐
+│ pc-backend (.NET 8)   │          │ compiler-wasm (Blazor WASM)  │
+│ Roslyn: C# → DLL      │          │ Roslyn: C# → DLL в телефоне  │
+└───────────────────────┘          └──────────────────────────────┘
+```
+
+### Движок игры (проверено по APK)
+
+| Параметр | Значение |
+|---|---|
+| Unity | `6000.3.23f1` |
+| Скриптинг | **IL2CPP** (`lib/arm64-v8a/libil2cpp.so`, 45,6 МБ) |
+| Metadata | v39 (`global-metadata.dat`, 5,8 МБ) |
+| Сборок / типов / методов | 47 / 5797 / 50 736 |
+| Архитектура | только `arm64-v8a` |
+
+Это значит, что Unity-Mono DLL из `assets/bin/Data/Managed` в этой игре **нет**,
+и обычная C#-сборка без interop-прослойки игре не подойдёт. Поэтому в `assets/refs`
+лежат interop-сборки, сгенерированные `Cpp2IL` + `Il2CppInterop` из этого же
+`libil2cpp.so`; мод компилируется как плагин **BepInEx 6 (IL2CPP)**.
+
+Два независимых движка компиляции:
+
+| Режим    | Где работает       | Плюсы                          | Минусы                          |
+|----------|--------------------|--------------------------------|---------------------------------|
+| `DEVICE` | на телефоне (WASM) | офлайн, без ПК                 | тяжёлый APK, медленный старт    |
+| `PC`     | на компьютере      | быстрый, надёжный              | нужен ПК в той же сети          |
+| `AUTO`   | DEVICE → PC        | сначала телефон, потом ПК      | —                               |
+
+Проверено на этой машине:
+
+* ПК-компилятор: `dotnet build` без ошибок, `POST /compile` вернул валидный DLL.
+* WASM-компилятор: страница `compiler-wasm` в браузере скомпилировала C# → DLL
+  (`ok:true`, валидный PE-заголовок). Для WASM пришлось выставить
+  `concurrentBuild: false` — иначе Roslyn падает на `Parallel.For`
+  («Cannot wait on monitors on this runtime»).
+* APK: собирается, WASM-ассеты (`_framework`, 42 МБ) и interop-сборки игры
+  (`assets/refs`, ~19 МБ) упакованы внутрь.
+* Компиляция против реальных типов игры: `Cpp2IL` разобрал metadata v39,
+  `Il2CppInterop` сгенерировал 47 interop-сборок; Roslyn на ПК собрал плагин
+  `[BepInPlugin] : BasePlugin`, который обращается к `Country.Ctr_IDOf_Country`,
+  — `OK`, валидный DLL.
+
+---
+
+## Установка на телефон
+
+1. Взять `app\build\outputs\apk\debug\app-debug.apk`.
+2. Перекинуть на телефон (USB, облако, `adb install -r app-debug.apk`).
+3. Разрешить установку из неизвестных источников и установить.
+4. Открыть **EmpireForge** → «+» → создать мод → написать C# → «Скомпилировать».
+
+Первый запуск DEVICE-компиляции занимает заметно дольше обычного: WebView
+поднимает .NET WASM и подгружает Roslyn (десятки секунд). Дальше компиляция
+идёт быстрее. Нужен 64-битный WebView и желательно ≥4 ГБ RAM.
+
+Если DEVICE не нужен — в настройках выберите `PC` и укажите
+`http://<IP-компьютера>:5005`. ПК-сервер слушает `0.0.0.0`, но Windows Firewall
+может спросить разрешение на входящие подключения.
+
+---
+
+## Важное ограничение (прочитать)
+
+Приложение **создаёт корректный DLL и кладёт его в папку модов**, но **само по себе
+не может заставить игру его загрузить**: Android изолирует процессы приложений.
+Для IL2CPP-игры одного DLL недостаточно — нужен загрузчик, который поднимет
+BepInEx внутри процесса игры и подаст ему interop-сборки.
+
+Рабочие варианты для этой игры (Unity 6000.3, IL2CPP, arm64):
+
+1. **BepInEx Android Launcher** (`NextBep/BepInEx.Android.Launcher`) — запускает
+   установленную игру в своём контейнере через Pine/`libnextbep.so`, APK игры
+   не патчится. Плагины лежат в
+   `/storage/emulated/0/BepInEx_Launcher/com.SKGames.OurEmpireRemake/BepInEx/plugins/`.
+2. **FusionCore** (`All-Of-Us-Mods/FusionCore`) — аналогичный контейнер
+   (BepInEx Fusion, .NET 10), тоже без правки APK.
+3. Пересобрать APK игры с загрузчиком (doorstop/`libmain.so`-патч) — сложнее и
+   требует поддержки со стороны загрузчика.
+
+Загрузчик должен поддерживать Unity 6000.3 / metadata v39. Если при запуске
+BepInEx падает на генерации interop — нужен более новый Cpp2IL/Il2CppInterop,
+как в этом проекте (Cpp2IL 2022.1.0-pre.21 + Il2CppInterop 1.5.3/ci.1188).
+
+Дополнительно: Android 11+ не даёт одному приложению писать в `Android/data`
+другого приложения. Поэтому папка плагинов загрузчика — общая
+`/storage/emulated/0/...`, и её лучше выбирать через системный диалог (SAF),
+либо нужен root / MANAGE_EXTERNAL_STORAGE.
+
+---
+
+## Сборка
+
+Локальный тулчейн лежит в `C:\Users\ivand\android-tools`:
+
+* JDK 17 — `jdk17`
+* Android SDK (cmdline-tools) — `sdk`
+* Gradle 8.7 — `gradle-8.7`
+
+### Приложение
+
+```powershell
+.\build.ps1            # WASM + APK, app/build/outputs/apk/debug/app-debug.apk
+.\build.ps1 -SkipWasm  # только APK (быстро, если assets/compiler уже собран)
+```
+
+Если PowerShell блокирует скрипты (`running scripts is disabled`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+или вручную:
+
+```powershell
+$env:JAVA_HOME = "C:\Users\ivand\android-tools\jdk17"
+$env:ANDROID_HOME = "C:\Users\ivand\android-tools\sdk"
+C:\Users\ivand\android-tools\gradle-8.7\bin\gradle.bat assembleDebug
+```
+
+`gradlew.bat` в проекте есть, но первый запуск скачает дистрибутив Gradle
+(~134 МБ), поэтому `build.ps1` сначала использует локальный Gradle 8.7.
+
+### ПК-компилятор (опционально)
+
+```powershell
+cd pc-backend
+dotnet run -- serve --port 5005
+```
+
+В настройках приложения укажите `http://<IP-ПК>:5005`.
+
+CLI-режим:
+
+```powershell
+dotnet run -- compile --in Mod.cs --out Mod.dll --name Mod --ref UnityEngine.dll
+```
+
+### WASM-компилятор (для DEVICE-режима)
+
+```powershell
+.\build-wasm.ps1
+```
+
+Скрипт публикует `compiler-wasm` и копирует файлы в `app/src/main/assets/compiler/`.
+После этого пересоберите APK.
+
+### Обновление каталога текстур (`assets/textures`)
+
+Нужно после обновления игры. Берётся `assets/bin/Data/data.unity3d` из APK игры:
+
+```powershell
+python -m venv venv; venv\Scripts\pip install UnityPy Pillow
+venv\Scripts\python tools\extract_textures.py <путь>\data.unity3d app\src\main\assets\textures
+```
+
+### Обновление interop-сборок игры (`assets/refs`)
+
+Нужно, если вышла новая версия игры или поменялся Unity. Из распакованного APK:
+
+```powershell
+# 1. Восстановить managed-заглушки (Cpp2IL, поддерживает metadata v39)
+Cpp2IL.exe --game-path=<распакованный APK> `
+  --force-binary-path=<...>\lib\arm64-v8a\libil2cpp.so `
+  --force-metadata-path=<...>\assets\bin\Data\Managed\Metadata\global-metadata.dat `
+  --force-unity-version=6000.3.23f1 `
+  --output-as dummydll --output-to=cpp2il_out
+
+# 2. Сгенерировать interop-сборки
+dotnet Il2CppInterop.CLI.dll generate --input cpp2il_out --output interop --no-parallel
+
+# 3. Скопировать interop/*.dll + BepInEx.Core.dll, BepInEx.Unity.IL2CPP.dll,
+#    BepInEx.Unity.Common.dll, 0Harmony.dll, Il2CppInterop.Runtime.dll
+#    в app/src/main/assets/refs/
+```
+
+Приложение при первом запуске (и после смены `REF_SEED_VERSION` в `Settings.kt`)
+копирует эти DLL в `files/refs`; кнопка «Восстановить refs игры» делает это вручную.
+
+---
+
+## Структура проекта
+
+```
+EmpireForge/
+├─ app/                      Android-приложение (Kotlin + Compose)
+│  └─ src/main/
+│     ├─ java/com/redmod/loader/
+│     │  ├─ App.kt           экраны: моды, редактор, настройки
+│     │  ├─ MainActivity.kt
+│     │  └─ core/            модели, репозиторий, компиляторы
+│     ├─ assets/compiler/    WASM-компилятор (index.html + _framework)
+│     └─ assets/refs/        interop-сборки игры + BepInEx (Cpp2IL/Il2CppInterop)
+├─ docs/MODDING.md           полный гайд по написанию модов
+├─ examples/                 готовые моды (HelloOurEmpire, EconomyEditor)
+├─ pc-backend/               .NET 8 Roslyn-компилятор (HTTP + CLI)
+├─ compiler-wasm/            Blazor WASM-компилятор (Roslyn в браузере)
+├─ build.ps1
+└─ build-wasm.ps1
+```

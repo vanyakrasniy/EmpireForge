@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>RedModCompiler</AssemblyName>
+    <RootNamespace>RedModCompiler</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Roslyn не trim-safe: отключаем обрезку, иначе компилятор ломается в WASM -->
+    <PublishTrimmed>false</PublishTrimmed>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Basic.Reference.Assemblies.Net60" Version="1.7.5" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="8.0.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.9.2" />
+    <PackageReference Include="Basic.Reference.Assemblies.Net80" Version="1.7.5" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,14 @@
+@using Microsoft.JSInterop;
+@inject IJSRuntime JS
+
+<div style="font-family: monospace; padding: 8px; color: #666;">redMOD compiler (Roslyn / WASM) готов</div>
+
+@code {
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await JS.InvokeVoidAsync("redmodMarkReady");
+        }
+    }
+}
