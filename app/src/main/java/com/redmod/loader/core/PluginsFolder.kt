@@ -215,7 +215,19 @@ class PluginsFolder(private val context: Context, private val settings: Settings
         if (existing == null || existing.length() != dll.size.toLong()) {
             writeFile(rt, TEXTURES_DLL) { it.write(dll) }
         }
+        // старые копии плагина («RedModTextures - COMP.dll» и т.п.) BepInEx тоже грузит
+        rt.listFiles().filter {
+            val n = it.name ?: ""
+            n != TEXTURES_DLL && n.startsWith("RedModTextures") && n.endsWith(".dll", ignoreCase = true)
+        }.forEach { it.delete() }
         return rt
+    }
+
+    /** После обновления APK кладёт свежий RedModTextures.dll, если паки уже стоят. */
+    fun updateTextureRuntime() {
+        val d = dir() ?: return
+        if (d.findFile(TEXTURES_DIR)?.isDirectory != true) return
+        runCatching { ensureTextureRuntime(d) }
     }
 
     /** Собирает пак и копирует его в plugins/RedModTextures/packs/<id>. */

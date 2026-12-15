@@ -16,8 +16,8 @@
 //      Результат проверяется чтением с GPU (Blit -> ReadPixels).
 //      Работает везде: UI, спрайты карты, атласы флагов.
 //   2. подмена ссылки: Image.mainTexture (Harmony), RawImage.texture,
-//      Material._MainTex, а для SpriteRenderer — блок свойств с _MainTex
-//      (нативный SetPropertyBlock), ставится заново раз в секунду.
+//      Material._MainTex, а для SpriteRenderer — в нативном Sprite ID текстуры
+//      меняется на ID замены (Sprite.Create и SetPropertyBlock вырезаны).
 //
 // Итог пишется в BepInEx/plugins/RedModTextures/status.txt — приложение
 // показывает его в окне текстур-пака.
@@ -39,7 +39,7 @@ using UnityEngine.UI;
 
 namespace RedModTextures
 {
-    [BepInPlugin("com.redmod.textures", "RedMod Texture Packs", "1.0.4")]
+    [BepInPlugin("com.redmod.textures", "RedMod Texture Packs", "1.0.5")]
     public class TexturesPlugin : BasePlugin
     {
         public override void Load()
@@ -465,97 +465,196 @@ namespace RedModTextures
             }
         }
 
-        // SpriteRenderer берёт текстуру прямо из спрайта, подмена ссылки до него
-        // не доходит, а Sprite.Create и Renderer.SetPropertyBlock из сборки вырезаны.
-        // Нативный вызов SetPropertyBlock в движке остался: через него кладём
-        // рендереру блок свойств с _MainTex = замена. UV спрайта не меняются,
-        // поэтому замена атласа должна повторять раскладку оригинала.
-        private delegate void SetPropertyBlockFn(IntPtr self, IntPtr block);
-        private static SetPropertyBlockFn _setBlock;
-        private static bool _setBlockBroken;
-        // замена -> блок с её _MainTex (держим ссылки, чтобы GC не собрал)
-        private static readonly Dictionary<IntPtr, MaterialPropertyBlock> Blocks = new Dictionary<IntPtr, MaterialPropertyBlock>();
-        private static MaterialPropertyBlock _emptyBlock;
-        // рендереры, которым мы поставили блок
-        private static readonly HashSet<IntPtr> Blocked = new HashSet<IntPtr>();
+        // SpriteRenderer берёт текстуру прямо из спрайта. Sprite.Create,
+        // Renderer.SetPropertyBlock и их нативные вызовы из сборки вырезаны,
+        // поэтому правим сам спрайт: в нативном объекте Sprite текстура лежит
+        // как PPtr (instanceID). Меняем ID оригинала на ID замены — и спрайт
+        // везде (карта и UI) рисуется заменой. UV не меняются: замена должна
+        // повторять раскладку оригинала.
+        //
+        // Смещение ищем без знания раскладки: берём только те, где ID оригинала
+        // лежит у ВСЕХ спрайтов этой текстуры, и проверяем, что sprite.texture
+        // после записи действительно стал заменой.
+        private const int ScanBytes = 2048;
 
-        private static bool ResolveSetBlock()
+        private sealed class PatchedSprite
         {
-            if (_setBlock != null) return true;
-            if (_setBlockBroken) return false;
-            try
-            {
-                _setBlock = IL2CPP.ResolveICall<SetPropertyBlockFn>("UnityEngine.Renderer::Internal_SetPropertyBlock_Injected");
-                _emptyBlock = new MaterialPropertyBlock();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                _setBlockBroken = true;
-                SpriteStatus = "icall: " + ex.Message;
-                Log.LogWarning("[Textures] SetPropertyBlock недоступен: " + ex.Message);
-                WriteStatus();
-                return false;
-            }
+            public Sprite Sprite;
+            public IntPtr Orig;
+            public List<int> Offsets;
+            public int Written;
         }
 
-        private static void SetBlock(SpriteRenderer sr, MaterialPropertyBlock b)
-        {
-            _setBlock(sr.m_CachedPtr, MaterialPropertyBlock.BindingsMarshaller.ConvertToNative(b));
-        }
+        private static readonly Dictionary<IntPtr, List<int>> SpriteOffsets = new Dictionary<IntPtr, List<int>>();
+        private static readonly HashSet<IntPtr> BadTextures = new HashSet<IntPtr>();
+        private static readonly Dictionary<IntPtr, PatchedSprite> Patched = new Dictionary<IntPtr, PatchedSprite>();
 
-        /// Ставит блок с заменой всем SpriteRenderer на подменённых текстурах,
-        /// снимает с тех, чей спрайт сменился на другой. Возвращает число рендереров с заменой.
+        /// Перенаправляет спрайты подменённых текстур на замену. Возвращает число новых.
         public static int RefreshSprites()
         {
-            if (Swap.Count == 0 || !ResolveSetBlock()) return 0;
-            int n = 0;
-            var all = Resources.FindObjectsOfTypeAll(Il2CppType.Of<SpriteRenderer>());
+            if (Swap.Count == 0) return 0;
+            RepatchRecreated();
+
+            var groups = new Dictionary<IntPtr, List<Sprite>>();
+            var all = Resources.FindObjectsOfTypeAll(Il2CppType.Of<Sprite>());
             for (int i = 0; i < all.Length; i++)
             {
-                var sr = all[i].TryCast<SpriteRenderer>();
+                var sp = all[i].TryCast<Sprite>();
+                if (sp == null) continue;
+                Texture2D tex;
+                try { tex = sp.texture; } catch { continue; }
+                if (tex == null || !Swap.ContainsKey(tex.Pointer) || BadTextures.Contains(tex.Pointer)) continue;
+                List<Sprite> g;
+                if (!groups.TryGetValue(tex.Pointer, out g)) groups[tex.Pointer] = g = new List<Sprite>();
+                g.Add(sp);
+            }
+            if (groups.Count == 0) return 0;
+
+            int done = 0;
+            var fresh = new HashSet<IntPtr>();
+            foreach (var kv in groups)
+            {
+                var r = Swap[kv.Key];
+                if (!Alive(r)) continue;
+                var orig = kv.Value[0].texture;
+                int origId = orig.GetInstanceID(), replId = r.GetInstanceID();
+
+                List<int> offs;
+                if (!SpriteOffsets.TryGetValue(kv.Key, out offs))
+                {
+                    offs = FindOffsets(kv.Value, orig, origId, replId, r);
+                    if (offs == null)
+                    {
+                        BadTextures.Add(kv.Key);
+                        SpriteStatus = "не найдено поле текстуры в Sprite (" + orig.name + ")";
+                        Log.LogWarning("[Textures] " + SpriteStatus);
+                        continue;
+                    }
+                    SpriteOffsets[kv.Key] = offs;
+                    Log.LogInfo("[Textures] " + orig.name + ": ID текстуры в Sprite по смещениям " + string.Join(",", offs));
+                }
+
+                foreach (var sp in kv.Value)
+                {
+                    var p = sp.m_CachedPtr;
+                    bool ok = true;
+                    foreach (var o in offs) if (Marshal.ReadInt32(p, o) != origId) { ok = false; break; }
+                    if (!ok) continue;   // раскладка не та — не трогаем
+                    foreach (var o in offs) Marshal.WriteInt32(p, o, replId);
+                    Texture2D now = null;
+                    try { now = sp.texture; } catch { }
+                    if (now == null || now.Pointer != r.Pointer)
+                    {
+                        foreach (var o in offs) Marshal.WriteInt32(p, o, origId);
+                        continue;
+                    }
+                    Patched[p] = new PatchedSprite { Sprite = sp, Orig = kv.Key, Offsets = offs, Written = replId };
+                    fresh.Add(sp.Pointer);
+                    done++;
+                }
+            }
+
+            if (done > 0)
+            {
+                Redraw(fresh);
+                SpriteStatus = "patched " + Patched.Count;
+                Log.LogInfo("[Textures] спрайтов перенаправлено на замену: " + done);
+                WriteStatus();
+            }
+            return done;
+        }
+
+        // Смещения, где ID оригинала есть у всех спрайтов группы; хотя бы одно
+        // должно само по себе переключать sprite.texture на замену.
+        private static List<int> FindOffsets(List<Sprite> sprites, Texture2D orig, int origId, int replId, Texture2D repl)
+        {
+            var texHeader = orig.m_CachedPtr;
+            List<int> common = null;
+            int n = Math.Min(sprites.Count, 64);
+            for (int s = 0; s < n; s++)
+            {
+                var p = sprites[s].m_CachedPtr;
+                if (p == IntPtr.Zero) return null;
+                var found = new List<int>();
+                for (int o = 0; o < ScanBytes; o += 4)
+                {
+                    var a = p + o;
+                    // не путать с полем m_InstanceID самой текстуры, если она лежит рядом
+                    if ((long)a >= (long)texHeader && (long)a < (long)texHeader + 64) continue;
+                    if (Marshal.ReadInt32(a) == origId) found.Add(o);
+                }
+                if (common == null) common = found;
+                else common.RemoveAll(o => !found.Contains(o));
+                if (common.Count == 0) return null;
+            }
+            if (common == null || common.Count == 0) return null;
+            // одиночный спрайт — пересечение ничего не отсеяло, берём только проверенные смещения
+            var probe = sprites[0];
+            var pp = probe.m_CachedPtr;
+            var working = new List<int>();
+            foreach (var o in common)
+            {
+                Marshal.WriteInt32(pp, o, replId);
+                Texture2D now = null;
+                try { now = probe.texture; } catch { }
+                Marshal.WriteInt32(pp, o, origId);
+                if (now != null && now.Pointer == repl.Pointer) working.Add(o);
+            }
+            if (working.Count == 0) return null;
+            return n > 1 ? common : working;
+        }
+
+        // Рендереры и Image кэшируют текстуру спрайта — переставляем спрайт.
+        private static void Redraw(HashSet<IntPtr> sprites)
+        {
+            var srs = Resources.FindObjectsOfTypeAll(Il2CppType.Of<SpriteRenderer>());
+            for (int i = 0; i < srs.Length; i++)
+            {
+                var sr = srs[i].TryCast<SpriteRenderer>();
                 if (sr == null) continue;
                 try
                 {
-                    var key = sr.Pointer;
-                    Texture2D r = null;
                     var sp = sr.sprite;
-                    var tex = sp == null ? null : sp.texture;
-                    if (tex == null || !Swap.TryGetValue(tex.Pointer, out r) || !Alive(r))
-                    {
-                        if (Blocked.Remove(key)) SetBlock(sr, _emptyBlock);
-                        continue;
-                    }
-
-                    MaterialPropertyBlock b;
-                    if (!Blocks.TryGetValue(r.Pointer, out b))
-                    {
-                        b = new MaterialPropertyBlock();
-                        b.SetTexture("_MainTex", r);
-                        Blocks[r.Pointer] = b;
-                    }
-                    // ставим каждый проход: игра могла сбросить блок сама
-                    SetBlock(sr, b);
-                    Blocked.Add(key);
-                    n++;
+                    if (sp == null || !sprites.Contains(sp.Pointer)) continue;
+                    sr.sprite = null;
+                    sr.sprite = sp;
                 }
-                catch (Exception ex)
-                {
-                    _setBlockBroken = true;
-                    SpriteStatus = "fail: " + ex.Message;
-                    Log.LogWarning("[Textures] SetPropertyBlock: " + ex);
-                    WriteStatus();
-                    return n;
-                }
+                catch { }
             }
-            var st = "mpb " + n;
-            if (st != SpriteStatus)
+            var imgs = Resources.FindObjectsOfTypeAll(Il2CppType.Of<Image>());
+            for (int i = 0; i < imgs.Length; i++)
             {
-                if (SpriteStatus == null || n > 0) Log.LogInfo("[Textures] SpriteRenderer с заменой: " + n);
-                SpriteStatus = st;
-                WriteStatus();
+                var img = imgs[i].TryCast<Image>();
+                try
+                {
+                    var sp = img == null ? null : img.sprite;
+                    if (sp != null && sprites.Contains(sp.Pointer)) img.SetMaterialDirty();
+                }
+                catch { }
             }
-            return n;
+        }
+
+        // Если замену пересоздали — в спрайтах лежит ID уничтоженной текстуры.
+        private static void RepatchRecreated()
+        {
+            var dead = new List<IntPtr>();
+            var redraw = new HashSet<IntPtr>();
+            foreach (var kv in Patched)
+            {
+                var ps = kv.Value;
+                if (ReferenceEquals(ps.Sprite, null) || ps.Sprite.WasCollected || ps.Sprite == null) { dead.Add(kv.Key); continue; }
+                Texture2D r;
+                if (!Swap.TryGetValue(ps.Orig, out r) || !Alive(r)) continue;
+                int id = r.GetInstanceID();
+                if (id == ps.Written) continue;
+                var p = ps.Sprite.m_CachedPtr;
+                foreach (var o in ps.Offsets)
+                    if (Marshal.ReadInt32(p, o) == ps.Written) Marshal.WriteInt32(p, o, id);
+                ps.Written = id;
+                redraw.Add(ps.Sprite.Pointer);
+            }
+            foreach (var k in dead) Patched.Remove(k);
+            if (redraw.Count > 0) Redraw(redraw);
         }
 
         public static void WriteStatus()
@@ -579,21 +678,11 @@ namespace RedModTextures
         public TextureApplier(IntPtr ptr) : base(ptr) { }
 
         private float _next;
-        private float _nextSprites;
         private int _swapSeen = -1;
         private int _imagesSeen = -1;
 
         private void Update()
         {
-            // спрайты юнитов игра ставит заново при спавне/смене владельца —
-            // проверяем каждую секунду, чтобы старый флаг не висел долго
-            if (Engine.HasSwaps && Time.realtimeSinceStartup >= _nextSprites)
-            {
-                _nextSprites = Time.realtimeSinceStartup + 1f;
-                try { Engine.RefreshSprites(); }
-                catch (Exception e) { Engine.Log.LogWarning("[Textures] sprites: " + e.Message); }
-            }
-
             if (Time.realtimeSinceStartup < _next) return;
             // первые полторы минуты сканируем часто: игра догружает сцены
             _next = Time.realtimeSinceStartup + (Time.realtimeSinceStartup < 90f ? 2f : 8f);
@@ -603,6 +692,10 @@ namespace RedModTextures
 
             try { Engine.Scan(); }
             catch (Exception e) { Engine.Log.LogWarning("[Textures] scan: " + e.Message); }
+
+            // спрайты, которые новыми не создаются, патчатся один раз
+            try { Engine.RefreshSprites(); }
+            catch (Exception e) { Engine.Log.LogWarning("[Textures] sprites: " + e.Message); }
 
             // перебор Image нужен только если что-то подменяется по ссылке
             if (!Engine.HasSwaps) return;

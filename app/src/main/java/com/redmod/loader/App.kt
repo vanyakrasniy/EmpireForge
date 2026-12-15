@@ -132,6 +132,7 @@ fun App() {
         withContext(Dispatchers.IO) {
             settings.seedDefaultRefs()
             if (settings.referenceFiles().isEmpty() && plugins.hasBepInEx) plugins.importRefs(settings.refsDir)
+            if (plugins.isSet) plugins.updateTextureRuntime()
         }
         if (settings.debugInspector) {
             withContext(Dispatchers.IO) { installBundledInspector(context, repo) }
