@@ -28,3 +28,6 @@ app/src/main/assets/textures/
 
 # Дубликаты от Проводника
 * - Copy*
+
+# Python
+__pycache__/
