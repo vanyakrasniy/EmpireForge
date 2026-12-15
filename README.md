@@ -40,7 +40,7 @@
 BepInEx. EmpireForge работает с **FusionCore**, APK игры при этом не меняется.
 
 1. Скачай APK FusionCore со страницы релизов
-   [All-Of-Us-Mods/FusionCore](https://github.com/All-Of-Us-Mods/FusionCore) и установи
+   [All-Of-Us-Mods/FusionCore](https://github.com/All-Of-Us-Mods/FusionCore/releases/latest) и установи
    (разреши установку из неизвестных источников).
 2. Открой FusionCore и добавь в него **Our Empire Remake**.
 
