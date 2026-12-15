@@ -17,7 +17,9 @@ PNG в игре не декодируется (`ImageConversion.LoadImage` и `S
 1. **На месте** — `Reinitialize(RGBA32)` + запись пикселей + `ApplyImpl`,
    затем проверка чтением с GPU. Работает везде, включая карту (`SpriteRenderer`).
 2. **Подмена ссылки**, если п.1 не прошёл: `Image.mainTexture` (Harmony),
-   `RawImage.texture`, `Material._MainTex`. На `SpriteRenderer` не действует.
+   `RawImage.texture`, `Material._MainTex`; для `SpriteRenderer` — блок свойств
+   с `_MainTex` через нативный `Renderer::Internal_SetPropertyBlock_Injected`
+   (UV спрайтов не меняются: замена атласа должна повторять раскладку).
 
 Итог пишется в `RedModTextures/status.txt` (`inplace` / `swap` / `fail`),
 приложение показывает его точкой на превью: зелёная / жёлтая / красная.

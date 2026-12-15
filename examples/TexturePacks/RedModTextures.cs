@@ -16,7 +16,8 @@
 //      Результат проверяется чтением с GPU (Blit -> ReadPixels).
 //      Работает везде: UI, спрайты карты, атласы флагов.
 //   2. подмена ссылки: Image.mainTexture (Harmony), RawImage.texture,
-//      Material._MainTex. Не действует на SpriteRenderer.
+//      Material._MainTex, а для SpriteRenderer — блок свойств с _MainTex
+//      (нативный SetPropertyBlock), ставится заново раз в секунду.
 //
 // Итог пишется в BepInEx/plugins/RedModTextures/status.txt — приложение
 // показывает его в окне текстур-пака.
@@ -38,7 +39,7 @@ using UnityEngine.UI;
 
 namespace RedModTextures
 {
-    [BepInPlugin("com.redmod.textures", "RedMod Texture Packs", "1.0.3")]
+    [BepInPlugin("com.redmod.textures", "RedMod Texture Packs", "1.0.4")]
     public class TexturesPlugin : BasePlugin
     {
         public override void Load()
@@ -149,6 +150,8 @@ namespace RedModTextures
         private static readonly Dictionary<IntPtr, Texture2D> Swap = new Dictionary<IntPtr, Texture2D>();
         private static readonly HashSet<IntPtr> Seen = new HashSet<IntPtr>();
         public static int SwapVersion;
+
+        public static string SpriteStatus;
 
         public static int Count => Entries.Count;
         public static bool HasSwaps => Swap.Count > 0;
@@ -462,13 +465,107 @@ namespace RedModTextures
             }
         }
 
+        // SpriteRenderer берёт текстуру прямо из спрайта, подмена ссылки до него
+        // не доходит, а Sprite.Create и Renderer.SetPropertyBlock из сборки вырезаны.
+        // Нативный вызов SetPropertyBlock в движке остался: через него кладём
+        // рендереру блок свойств с _MainTex = замена. UV спрайта не меняются,
+        // поэтому замена атласа должна повторять раскладку оригинала.
+        private delegate void SetPropertyBlockFn(IntPtr self, IntPtr block);
+        private static SetPropertyBlockFn _setBlock;
+        private static bool _setBlockBroken;
+        // замена -> блок с её _MainTex (держим ссылки, чтобы GC не собрал)
+        private static readonly Dictionary<IntPtr, MaterialPropertyBlock> Blocks = new Dictionary<IntPtr, MaterialPropertyBlock>();
+        private static MaterialPropertyBlock _emptyBlock;
+        // рендереры, которым мы поставили блок
+        private static readonly HashSet<IntPtr> Blocked = new HashSet<IntPtr>();
+
+        private static bool ResolveSetBlock()
+        {
+            if (_setBlock != null) return true;
+            if (_setBlockBroken) return false;
+            try
+            {
+                _setBlock = IL2CPP.ResolveICall<SetPropertyBlockFn>("UnityEngine.Renderer::Internal_SetPropertyBlock_Injected");
+                _emptyBlock = new MaterialPropertyBlock();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _setBlockBroken = true;
+                SpriteStatus = "icall: " + ex.Message;
+                Log.LogWarning("[Textures] SetPropertyBlock недоступен: " + ex.Message);
+                WriteStatus();
+                return false;
+            }
+        }
+
+        private static void SetBlock(SpriteRenderer sr, MaterialPropertyBlock b)
+        {
+            _setBlock(sr.m_CachedPtr, MaterialPropertyBlock.BindingsMarshaller.ConvertToNative(b));
+        }
+
+        /// Ставит блок с заменой всем SpriteRenderer на подменённых текстурах,
+        /// снимает с тех, чей спрайт сменился на другой. Возвращает число рендереров с заменой.
+        public static int RefreshSprites()
+        {
+            if (Swap.Count == 0 || !ResolveSetBlock()) return 0;
+            int n = 0;
+            var all = Resources.FindObjectsOfTypeAll(Il2CppType.Of<SpriteRenderer>());
+            for (int i = 0; i < all.Length; i++)
+            {
+                var sr = all[i].TryCast<SpriteRenderer>();
+                if (sr == null) continue;
+                try
+                {
+                    var key = sr.Pointer;
+                    Texture2D r = null;
+                    var sp = sr.sprite;
+                    var tex = sp == null ? null : sp.texture;
+                    if (tex == null || !Swap.TryGetValue(tex.Pointer, out r) || !Alive(r))
+                    {
+                        if (Blocked.Remove(key)) SetBlock(sr, _emptyBlock);
+                        continue;
+                    }
+
+                    MaterialPropertyBlock b;
+                    if (!Blocks.TryGetValue(r.Pointer, out b))
+                    {
+                        b = new MaterialPropertyBlock();
+                        b.SetTexture("_MainTex", r);
+                        Blocks[r.Pointer] = b;
+                    }
+                    // ставим каждый проход: игра могла сбросить блок сама
+                    SetBlock(sr, b);
+                    Blocked.Add(key);
+                    n++;
+                }
+                catch (Exception ex)
+                {
+                    _setBlockBroken = true;
+                    SpriteStatus = "fail: " + ex.Message;
+                    Log.LogWarning("[Textures] SetPropertyBlock: " + ex);
+                    WriteStatus();
+                    return n;
+                }
+            }
+            var st = "mpb " + n;
+            if (st != SpriteStatus)
+            {
+                if (SpriteStatus == null || n > 0) Log.LogInfo("[Textures] SpriteRenderer с заменой: " + n);
+                SpriteStatus = st;
+                WriteStatus();
+            }
+            return n;
+        }
+
         public static void WriteStatus()
         {
             try
             {
                 var sb = new StringBuilder();
                 sb.Append("# ").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"))
-                  .Append("\timagePatch=").Append(ImagePatched ? "ok" : "no").Append('\n');
+                  .Append("\timagePatch=").Append(ImagePatched ? "ok" : "no")
+                  .Append("\tsprites=").Append(SpriteStatus ?? "-").Append('\n');
                 foreach (var e in Entries.Values)
                     sb.Append(e.Name).Append('\t').Append(e.Result ?? "pending").Append('\n');
                 System.IO.File.WriteAllText(Path.Combine(Root, "status.txt"), sb.ToString(), Encoding.UTF8);
@@ -482,11 +579,21 @@ namespace RedModTextures
         public TextureApplier(IntPtr ptr) : base(ptr) { }
 
         private float _next;
+        private float _nextSprites;
         private int _swapSeen = -1;
         private int _imagesSeen = -1;
 
         private void Update()
         {
+            // спрайты юнитов игра ставит заново при спавне/смене владельца —
+            // проверяем каждую секунду, чтобы старый флаг не висел долго
+            if (Engine.HasSwaps && Time.realtimeSinceStartup >= _nextSprites)
+            {
+                _nextSprites = Time.realtimeSinceStartup + 1f;
+                try { Engine.RefreshSprites(); }
+                catch (Exception e) { Engine.Log.LogWarning("[Textures] sprites: " + e.Message); }
+            }
+
             if (Time.realtimeSinceStartup < _next) return;
             // первые полторы минуты сканируем часто: игра догружает сцены
             _next = Time.realtimeSinceStartup + (Time.realtimeSinceStartup < 90f ? 2f : 8f);
