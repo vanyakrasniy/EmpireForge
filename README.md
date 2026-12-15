@@ -1,3 +1,8 @@
+<h2 align="center">
+  <a href="https://github.com/vanyakrasniy/EmpireForge/releases/latest">⬇️ Скачать EmpireForge-1.0.apk</a>
+</h2>
+<p align="center">Открой ссылку с телефона → <b>Assets</b> → <code>EmpireForge-1.0.apk</code> → установи. Дальше по <a href="#-гайд-для-телефона">гайду для телефона</a>.</p>
+
 ```
                        .   *   .
                     _/\_/\_/\_/\_
@@ -26,7 +31,8 @@
 ## 📱 Гайд для телефона
 
 Что понадобится: Android-телефон (64-бит, лучше от 4 ГБ RAM), установленная
-**Our Empire Remake** и файл **`EmpireForge-1.0.apk`** (как его получить, см.
+**Our Empire Remake** и файл **`EmpireForge-1.0.apk`** ([скачать](https://github.com/vanyakrasniy/EmpireForge/releases/latest)
+или собрать самому, см.
 [«Сборка APK на ПК»](#-сборка-apk-на-пк)).
 
 ### Шаг 1. Установи FusionCore
