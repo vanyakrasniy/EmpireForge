@@ -11,8 +11,8 @@ android {
         applicationId = "com.redmod.loader"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "1.0"
     }
 
     buildTypes {
@@ -64,4 +64,12 @@ dependencies {
     implementation("androidx.webkit:webkit:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
+}
+
+// Имя APK: EmpireForge-<версия>.apk вместо app-debug.apk
+android.applicationVariants.all {
+    outputs.all {
+        (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
+            "EmpireForge-${versionName}.apk"
+    }
 }

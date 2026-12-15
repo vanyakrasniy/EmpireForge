@@ -23,7 +23,62 @@
 <h1 align="center">EmpireForge</h1>
 <p align="center">Мод лоадер и редактор C#-модов для <b>Our Empire Remake</b> прямо на телефоне</p>
 
-## 🚀 Быстрый старт
+## 📱 Гайд для телефона
+
+Что понадобится: Android-телефон (64-бит, лучше от 4 ГБ RAM), установленная
+**Our Empire Remake** и файл **`EmpireForge-1.0.apk`** (как его получить, см.
+[«Сборка APK на ПК»](#-сборка-apk-на-пк)).
+
+### Шаг 1. Установи FusionCore
+
+Игру саму по себе моды не видят: нужен загрузчик, который запускает её вместе с
+BepInEx. EmpireForge работает с **FusionCore**, APK игры при этом не меняется.
+
+1. Скачай APK FusionCore со страницы релизов
+   [All-Of-Us-Mods/FusionCore](https://github.com/All-Of-Us-Mods/FusionCore) и установи
+   (разреши установку из неизвестных источников).
+2. Открой FusionCore и добавь в него **Our Empire Remake**.
+
+### Шаг 2. Первый запуск игры через FusionCore
+
+1. Запусти игру **из FusionCore** (не с обычной иконки!).
+2. Первый запуск долгий, несколько минут: BepInEx готовит файлы игры. Дождись
+   главного меню.
+3. После этого появится папка
+   `/storage/emulated/0/FusionCore/com.SKGames.OurEmpireRemake/BepInEx/`,
+   а в ней `plugins/`.
+
+### Шаг 3. Установи EmpireForge
+
+1. Перекинь `EmpireForge-1.0.apk` на телефон и установи.
+2. Открой **EmpireForge** → **Настройки** → «Папка плагинов игры» →
+   **Выбрать папку** → `FusionCore/com.SKGames.OurEmpireRemake/BepInEx/plugins`
+   → «Использовать эту папку».
+
+### Шаг 4. Первый мод
+
+1. На главном экране нажми **«+»** и выбери шаблон: обычный мод, «Панель UI»
+   (мод с окном) или «Текстур пак» (замена картинок игры).
+2. Напиши код → **«Скомпилировать»**. Первая компиляция на телефоне занимает
+   десятки секунд, дальше быстрее.
+3. Включи мод переключателем в списке: DLL скопируется в `BepInEx/plugins`.
+4. Полностью закрой игру и снова запусти её **через FusionCore**. Мод работает!
+
+### Если не работает
+
+* Мода нет в игре: проверь, что игра запущена через FusionCore и мод включён.
+* Смотри лог: `FusionCore/com.SKGames.OurEmpireRemake/BepInEx/LogOutput.log`,
+  там видно, загрузился ли плагин и какая ошибка.
+* Ошибка компиляции: текст ошибки показан под редактором с номером строки.
+
+Как писать моды: **[docs/MODDING.md](docs/MODDING.md)**, готовые примеры в [examples/](examples).
+
+---
+
+## 💻 Сборка APK на ПК
+
+> Готового APK в релизах нет: в него встраиваются файлы игры, а их выкладывать
+> нельзя. Поэтому приложение один раз собирается на ПК.
 
 ### 1. Скачать
 
@@ -32,9 +87,6 @@ git clone https://github.com/vanyakrasniy/EmpireForge.git
 ```
 
 Или зелёная кнопка **Code → Download ZIP** вверху страницы.
-
-> Готового APK в релизах нет: в него встраиваются файлы игры, а их выкладывать
-> нельзя. Поэтому приложение один раз собирается у себя на ПК.
 
 ### 2. Подготовить файлы игры (один раз)
 
@@ -45,7 +97,7 @@ git clone https://github.com/vanyakrasniy/EmpireForge.git
 3. (Для текстур паков) собери каталог текстур в `app/src/main/assets/textures/`:
    раздел [«Обновление каталога текстур»](#обновление-каталога-текстур-assetstextures).
 
-### 3. Собрать APK
+### 3. Собрать
 
 Нужны JDK 17 и Android SDK (подробнее в разделе [«Сборка»](#сборка)).
 
@@ -53,25 +105,8 @@ git clone https://github.com/vanyakrasniy/EmpireForge.git
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-Готовый файл: `app\build\outputs\apk\debug\app-debug.apk`. Перекинь его на
-телефон и установи (разреши установку из неизвестных источников).
-
-### 4. Поставить BepInEx в игру
-
-1. Установи **FusionCore** и добавь в него Our Empire Remake.
-2. Запусти игру через FusionCore один раз: появится папка
-   `/storage/emulated/0/FusionCore/com.SKGames.OurEmpireRemake/BepInEx/`.
-
-### 5. Первый мод
-
-1. Открой **EmpireForge** → **Настройки** → «Папка плагинов игры» →
-   **Выбрать папку** → `.../BepInEx/plugins`.
-2. На главном экране нажми **«+»** и выбери шаблон (мод, «Панель UI» или «Текстур пак»).
-3. Напиши код → **«Скомпилировать»**.
-4. Включи мод переключателем: DLL скопируется в `BepInEx/plugins`.
-5. Перезапусти игру через FusionCore. Готово!
-
-Как писать моды: **[docs/MODDING.md](docs/MODDING.md)**, примеры в [examples/](examples).
+Готовый файл: `app\build\outputs\apk\debug\EmpireForge-1.0.apk`. Дальше по
+[гайду для телефона](#-гайд-для-телефона).
 
 ---
 
@@ -175,8 +210,8 @@ Kotlin-приложение (Android) — редактор и менеджер C
 
 ## Установка на телефон
 
-1. Взять `app\build\outputs\apk\debug\app-debug.apk`.
-2. Перекинуть на телефон (USB, облако, `adb install -r app-debug.apk`).
+1. Взять `app\build\outputs\apk\debug\EmpireForge-1.0.apk`.
+2. Перекинуть на телефон (USB, облако, `adb install -r EmpireForge-1.0.apk`).
 3. Разрешить установку из неизвестных источников и установить.
 4. Открыть **EmpireForge** → «+» → создать мод → написать C# → «Скомпилировать».
 
@@ -230,7 +265,7 @@ BepInEx падает на генерации interop — нужен более �
 ### Приложение
 
 ```powershell
-.\build.ps1            # WASM + APK, app/build/outputs/apk/debug/app-debug.apk
+.\build.ps1            # WASM + APK, app/build/outputs/apk/debug/EmpireForge-1.0.apk
 .\build.ps1 -SkipWasm  # только APK (быстро, если assets/compiler уже собран)
 ```
 

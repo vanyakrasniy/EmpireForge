@@ -33,4 +33,4 @@ try {
 }
 
 Write-Host ""
-Write-Host "APK: $root\app\build\outputs\apk\debug\app-debug.apk"
+Write-Host "APK: $root\app\build\outputs\apk\debug\EmpireForge-1.0.apk"
