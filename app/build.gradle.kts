@@ -45,8 +45,13 @@ android {
     // AAPT по умолчанию выкидывает каталоги, начинающиеся с "_" (например _framework
     // из Blazor WASM). Убираем шаблон <dir>_* из стандартного списка.
     androidResources {
+        //
+        // Файлы игры (assets/refs, assets/textures) в APK не кладём: их нельзя
+        // распространять, приложение берёт их на телефоне из FusionCore и из игры.
+        // Для своей сборки с ними: gradlew assembleDebug -PwithGameFiles
+        val gameFiles = if (project.hasProperty("withGameFiles")) "" else ":!refs:!textures"
         ignoreAssetsPattern =
-            "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
+            "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~$gameFiles"
     }
 }
 
@@ -64,6 +69,7 @@ dependencies {
     implementation("androidx.webkit:webkit:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }
 
 // Имя APK: EmpireForge-<версия>.apk вместо app-debug.apk
@@ -72,4 +78,11 @@ android.applicationVariants.all {
         (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
             "EmpireForge-${versionName}.apk"
     }
+}
+
+// Проверка разбора data.unity3d на ПК: gradlew testDebugUnitTest -PunityData=<путь> -PunityOut=<папка>
+tasks.withType<Test>().configureEach {
+    project.findProperty("unityData")?.let { systemProperty("unityData", it) }
+    project.findProperty("unityOut")?.let { systemProperty("unityOut", it) }
+    maxHeapSize = "2g"
 }

@@ -79,6 +79,7 @@ import com.redmod.loader.core.ModInfo
 import com.redmod.loader.core.ModRepository
 import com.redmod.loader.core.ModTransfer
 import com.redmod.loader.core.PcCompiler
+import com.redmod.loader.core.GameTextures
 import com.redmod.loader.core.PluginsFolder
 import com.redmod.loader.core.RoslynDeviceCompiler
 import com.redmod.loader.core.Settings
@@ -128,7 +129,10 @@ fun App() {
 
     // ~19 МБ interop-сборок: копируем в files/refs в фоне, чтобы не блокировать UI.
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { settings.seedDefaultRefs() }
+        withContext(Dispatchers.IO) {
+            settings.seedDefaultRefs()
+            if (settings.referenceFiles().isEmpty() && plugins.hasBepInEx) plugins.importRefs(settings.refsDir)
+        }
         if (settings.debugInspector) {
             withContext(Dispatchers.IO) { installBundledInspector(context, repo) }
         }
@@ -970,8 +974,10 @@ private fun SettingsScreen(
             pluginsLabel = plugins.label
             scope.launch {
                 status = withContext(Dispatchers.IO) {
-                    plugins.syncAll(ModRepository(settings.modsDir).listMods())
+                    val refsMsg = if (plugins.hasBepInEx) plugins.importRefs(settings.refsDir) + "\n" else ""
+                    refsMsg + plugins.syncAll(ModRepository(settings.modsDir).listMods())
                 }
+                refs = settings.referenceFiles()
             }
         }
     }
@@ -1073,7 +1079,7 @@ private fun SettingsScreen(
 
             Card {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Папка плагинов игры (BepInEx Launcher)", style = MaterialTheme.typography.titleSmall)
+                    Text("Папка игры (FusionCore)", style = MaterialTheme.typography.titleSmall)
                     Text(
                         pluginsLabel ?: "Не выбрана",
                         style = MaterialTheme.typography.bodySmall,
@@ -1081,9 +1087,10 @@ private fun SettingsScreen(
                         else MaterialTheme.colorScheme.error
                     )
                     Text(
-                        "Выберите ${PluginsFolder.LAUNCHER_PLUGINS} во внутренней памяти. " +
-                            "После компиляции включённые моды копируются туда сами, " +
-                            "выключенные — убираются. Папка появляется после первого запуска игры через Launcher.",
+                        "Выберите ${PluginsFolder.FUSION_BEPINEX} во внутренней памяти. " +
+                            "Оттуда берутся сборки игры для компиляции, а включённые моды " +
+                            "копируются в BepInEx/plugins (выключенные — убираются). " +
+                            "Папка появляется после первого запуска игры через FusionCore.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1128,9 +1135,9 @@ private fun SettingsScreen(
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Reference DLL (для компиляции)", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Найдено: ${refs.size}. В приложение встроены сборки именно этого билда игры " +
-                            "(Unity 6000.3.23f1, IL2CPP): Assembly-CSharp.dll, Il2Cppmscorlib.dll, " +
-                            "UnityEngine*.dll и BepInEx 6.",
+                        "Найдено: ${refs.size}. Assembly-CSharp.dll, Il2Cppmscorlib.dll, UnityEngine*.dll " +
+                            "и BepInEx 6 берутся из папки игры FusionCore (BepInEx/interop и core): " +
+                            "их создаёт FusionCore при первом запуске игры.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1153,17 +1160,38 @@ private fun SettingsScreen(
                     }
                     OutlinedButton(onClick = {
                         scope.launch {
-                            status = "Копирую встроенные refs игры…"
-                            val n = withContext(Dispatchers.IO) { settings.seedDefaultRefs(force = true) }
+                            status = "Копирую сборки игры из FusionCore…"
+                            status = withContext(Dispatchers.IO) {
+                                if (plugins.hasBepInEx) plugins.importRefs(settings.refsDir)
+                                else "Восстановлено DLL: ${settings.seedDefaultRefs(force = true)}"
+                            }
                             refs = settings.referenceFiles()
-                            status = "Восстановлено DLL: $n (Unity 6000.3 IL2CPP)"
                         }
-                    }) { Text("Восстановить refs игры") }
+                    }) { Text("Взять из FusionCore") }
                     OutlinedButton(onClick = {
                         settings.refsDir.listFiles()?.forEach { it.delete() }
                         refs = settings.referenceFiles()
                         status = "Reference DLL очищены"
                     }) { Text("Очистить") }
+                }
+            }
+
+            Card {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    var texSource by remember { mutableStateOf(GameTextures.builtFrom(context)) }
+                    Text("Каталог текстур игры", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        texSource?.let { "Собран: $it. После обновления игры сбросьте его — " +
+                            "при открытии текстур пака он соберётся заново." }
+                            ?: "Ещё не собран: соберётся при открытии текстур пака.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(enabled = texSource != null, onClick = {
+                        GameTextures.clear(context)
+                        texSource = null
+                        status = "Каталог текстур сброшен"
+                    }) { Text("Сбросить каталог") }
                 }
             }
 
@@ -1305,7 +1333,7 @@ private fun importRefsFromApk(context: Context, uri: Uri, refsDir: File): String
             when {
                 count > 0 -> "Импортировано DLL: $count"
                 hasIl2Cpp -> "В APK только IL2CPP (libil2cpp.so), managed DLL нет. " +
-                    "Для этой игры refs уже встроены в приложение — нажмите «Восстановить refs игры»."
+                    "Сборки игры берутся из FusionCore — нажмите «Взять из FusionCore»."
                 else -> "В архиве не найдены .dll."
             }
         }

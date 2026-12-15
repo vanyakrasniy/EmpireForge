@@ -31,9 +31,8 @@
 ## 📱 Гайд для телефона
 
 Что понадобится: Android-телефон (64-бит, лучше от 4 ГБ RAM), установленная
-**Our Empire Remake** и файл **`EmpireForge-1.0.apk`** ([скачать](https://github.com/vanyakrasniy/EmpireForge/releases/latest)
-или собрать самому, см.
-[«Сборка APK на ПК»](#-сборка-apk-на-пк)).
+**Our Empire Remake** и файл **`EmpireForge-1.0.apk`** ([скачать](https://github.com/vanyakrasniy/EmpireForge/releases/latest)).
+ПК не нужен.
 
 ### Шаг 1. Установи FusionCore
 
@@ -51,31 +50,40 @@ BepInEx. EmpireForge работает с **FusionCore**, APK игры при э�
 2. Первый запуск долгий, несколько минут: BepInEx готовит файлы игры. Дождись
    главного меню.
 3. После этого появится папка
-   `/storage/emulated/0/FusionCore/com.SKGames.OurEmpireRemake/BepInEx/`,
-   а в ней `plugins/`.
+   `/storage/emulated/0/FusionCore/com.SKGames.OurEmpireRemake/BepInEx/`
+   (в ней `interop/`, `core/` и `plugins/`).
 
 ### Шаг 3. Установи EmpireForge
 
-1. Перекинь `EmpireForge-1.0.apk` на телефон и установи.
-2. Открой **EmpireForge** → **Настройки** → «Папка плагинов игры» →
-   **Выбрать папку** → `FusionCore/com.SKGames.OurEmpireRemake/BepInEx/plugins`
+1. Скачай `EmpireForge-1.0.apk` по ссылке выше и установи
+   (разреши установку из неизвестных источников).
+2. Открой **EmpireForge** → **Настройки** → «Папка игры (FusionCore)» →
+   **Выбрать папку** → `FusionCore/com.SKGames.OurEmpireRemake/BepInEx`
    → «Использовать эту папку».
+3. Готово: EmpireForge сам возьмёт оттуда сборки игры для компиляции модов и
+   будет класть включённые моды в `BepInEx/plugins`.
 
-### Шаг 4. Первый мод
+### Шаг 4. Первый текстур пак
 
-1. На главном экране нажми **«+»** и выбери шаблон: обычный мод, «Панель UI»
-   (мод с окном) или «Текстур пак» (замена картинок игры).
-2. Напиши код → **«Скомпилировать»**. Первая компиляция на телефоне занимает
-   десятки секунд, дальше быстрее.
-3. Включи мод переключателем в списке: DLL скопируется в `BepInEx/plugins`.
-4. Полностью закрой игру и снова запусти её **через FusionCore**. Мод работает!
+1. На главном экране нажми **«+»** → **«Текстур пак»** и дай ему имя.
+2. При первом открытии нажми **«Собрать из игры»**: EmpireForge один раз
+   соберёт каталог картинок из установленной игры (около минуты).
+   Если игра не находится, нажми «Выбрать APK игры» и укажи её APK.
+3. Выбери картинку (флаг, иконку, войска…) и замени своей.
+4. Включи пак переключателем в списке: он скопируется в `BepInEx/plugins`.
+5. Полностью закрой игру и снова запусти её **через FusionCore**. Готово!
+
+> Обновил игру? Настройки → «Каталог текстур игры» → **Сбросить каталог**:
+> при следующем открытии пака он соберётся заново.
+
+Моды на C# (пункт «Мод») пока в разработке.
 
 ### Если не работает
 
 * Мода нет в игре: проверь, что игра запущена через FusionCore и мод включён.
 * Смотри лог: `FusionCore/com.SKGames.OurEmpireRemake/BepInEx/LogOutput.log`,
   там видно, загрузился ли плагин и какая ошибка.
-* Ошибка компиляции: текст ошибки показан под редактором с номером строки.
+* Каталог не собирается: обнови игру до последней версии или выбери её APK вручную.
 
 Как писать моды: **[docs/MODDING.md](docs/MODDING.md)**, готовые примеры в [examples/](examples).
 
@@ -83,8 +91,8 @@ BepInEx. EmpireForge работает с **FusionCore**, APK игры при э�
 
 ## 💻 Сборка APK на ПК
 
-> Готового APK в релизах нет: в него встраиваются файлы игры, а их выкладывать
-> нельзя. Поэтому приложение один раз собирается на ПК.
+> Это нужно только тем, кто хочет менять сам EmpireForge. Игрокам достаточно
+> [готового APK](https://github.com/vanyakrasniy/EmpireForge/releases/latest).
 
 ### 1. Скачать
 
@@ -94,16 +102,7 @@ git clone https://github.com/vanyakrasniy/EmpireForge.git
 
 Или зелёная кнопка **Code → Download ZIP** вверху страницы.
 
-### 2. Подготовить файлы игры (один раз)
-
-1. Достань APK Our Empire Remake со своего телефона
-   (`adb shell pm path com.SKGames.OurEmpireRemake`, затем `adb pull`).
-2. Сгенерируй interop-сборки в `app/src/main/assets/refs/`:
-   раздел [«Обновление interop-сборок игры»](#обновление-interop-сборок-игры-assetsrefs).
-3. (Для текстур паков) собери каталог текстур в `app/src/main/assets/textures/`:
-   раздел [«Обновление каталога текстур»](#обновление-каталога-текстур-assetstextures).
-
-### 3. Собрать
+### 2. Собрать
 
 Нужны JDK 17 и Android SDK (подробнее в разделе [«Сборка»](#сборка)).
 
@@ -121,20 +120,22 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 Kotlin-приложение (Android) — редактор и менеджер C#-модов для игры **Our Empire Remake**
 (`com.SKGames.OurEmpireRemake`).
 
-> **Файлы игры в репозиторий не входят.** `app/src/main/assets/refs/` (interop-сборки)
-> и `app/src/main/assets/textures/` (каталог текстур) сгенерированы из APK игры и
-> принадлежат её разработчику. Перед сборкой создай их у себя по разделам
-> «Обновление interop-сборок игры» и «Обновление каталога текстур» ниже.
+> **Файлы игры не входят ни в репозиторий, ни в APK** — они принадлежат разработчику
+> игры. Сборки для компиляции (Assembly-CSharp, Il2Cpp*, UnityEngine*) приложение
+> берёт на телефоне из `BepInEx/interop` FusionCore, а каталог текстур собирает
+> из `data.unity3d` установленной игры (`app/.../unity/`, проверка —
+> `tools/check_catalog.py`). Для своей сборки с локальными `assets/refs` и
+> `assets/textures`: `gradlew assembleDebug -PwithGameFiles`.
 
 Приложение позволяет:
 
 * создавать/редактировать C#-исходники модов прямо на телефоне;
 * компилировать их в `.dll`;
 * складывать результат в папку модов;
-* компилировать **против реальных типов игры**: в APK встроены interop-сборки
-  `Assembly-CSharp.dll`, `Il2Cppmscorlib.dll`, `UnityEngine*.dll`, `BepInEx 6`,
-  сгенерированные из `libil2cpp.so` + `global-metadata.dat` именно этого билда
-  (Cpp2IL + Il2CppInterop).
+* компилировать **против реальных типов игры**: interop-сборки
+  `Assembly-CSharp.dll`, `Il2Cppmscorlib.dll`, `UnityEngine*.dll`, `BepInEx 6`
+  берутся из `BepInEx/interop` и `core`, которые FusionCore создаёт на телефоне;
+* собирать текстур паки: каталог картинок строится на телефоне из файлов игры.
 
 ## Документация
 
@@ -205,8 +206,11 @@ Kotlin-приложение (Android) — редактор и менеджер C
   (`ok:true`, валидный PE-заголовок). Для WASM пришлось выставить
   `concurrentBuild: false` — иначе Roslyn падает на `Parallel.For`
   («Cannot wait on monitors on this runtime»).
-* APK: собирается, WASM-ассеты (`_framework`, 42 МБ) и interop-сборки игры
-  (`assets/refs`, ~19 МБ) упакованы внутрь.
+* APK: собирается, WASM-ассеты (`_framework`, 42 МБ) упакованы внутрь;
+  файлов игры в нём нет.
+* Каталог текстур, собранный кодом приложения из `data.unity3d`, совпал с UnityPy:
+  1908 записей, 1907 картинок попиксельно (ETC2, RGBA4444, RGB24, RGBA32); одна
+  ASTC-текстура без превью.
 * Компиляция против реальных типов игры: `Cpp2IL` разобрал metadata v39,
   `Il2CppInterop` сгенерировал 47 interop-сборок; Roslyn на ПК собрал плагин
   `[BepInPlugin] : BasePlugin`, который обращается к `Country.Ctr_IDOf_Country`,

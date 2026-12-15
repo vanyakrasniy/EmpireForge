@@ -52,7 +52,7 @@ object TextureCatalog {
 
     fun load(context: Context): List<TexEntry> {
         cache?.let { return it }
-        val text = context.assets.open("textures/catalog.json").bufferedReader().use { it.readText() }
+        val text = GameTextures.open(context, "textures/catalog.json").bufferedReader().use { it.readText() }
         val arr = JSONObject(text).getJSONArray("entries")
         val list = ArrayList<TexEntry>(arr.length())
         for (i in 0 until arr.length()) {
@@ -78,4 +78,9 @@ object TextureCatalog {
     }
 
     fun byId(context: Context): Map<String, TexEntry> = load(context).associateBy { it.id }
+
+    /** Сбросить кэш после пересборки каталога. */
+    fun reset() {
+        cache = null
+    }
 }

@@ -114,7 +114,7 @@ class TexturePack(val mod: ModInfo) {
         }
         val bmp = when {
             replaced -> BitmapFactory.decodeFile(replacementFile(tex.id).absolutePath, opts)
-            tex.atlasAsset != null -> context.assets.open(tex.atlasAsset!!).use { BitmapFactory.decodeStream(it, null, opts) }
+            tex.atlasAsset != null -> GameTextures.open(context, tex.atlasAsset!!).use { BitmapFactory.decodeStream(it, null, opts) }
             else -> null
         } ?: return null
         if (bmp.width == tex.w && bmp.height == tex.h) return bmp

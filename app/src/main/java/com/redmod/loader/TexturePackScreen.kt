@@ -38,7 +38,9 @@ import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -75,6 +77,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.redmod.loader.core.FitMode
+import com.redmod.loader.core.GameTextures
 import com.redmod.loader.core.ModInfo
 import com.redmod.loader.core.PluginsFolder
 import com.redmod.loader.core.TexEntry
@@ -119,8 +122,41 @@ fun TexturePackScreen(
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
 
+    // каталог текстур собирается на телефоне из файлов игры (в APK их нет)
+    var needBuild by remember { mutableStateOf(false) }
+    var buildText by remember { mutableStateOf<String?>(null) }
+    var buildProgress by remember { mutableStateOf(-1f) }
+
+    suspend fun loadCatalog() {
+        if (!withContext(Dispatchers.IO) { GameTextures.isReady(context) }) {
+            needBuild = true
+            return
+        }
+        catalog = withContext(Dispatchers.IO) { runCatching { TextureCatalog.load(context) }.getOrNull() }
+        needBuild = catalog == null
+    }
+
+    fun buildCatalog(apk: android.net.Uri?) {
+        scope.launch {
+            buildProgress = 0f
+            val result = withContext(Dispatchers.IO) {
+                GameTextures.build(context, apk) { text, f ->
+                    buildText = text
+                    buildProgress = f
+                }
+            }
+            buildProgress = -1f
+            buildText = result
+            loadCatalog()
+        }
+    }
+
+    val pickGameApk = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) buildCatalog(uri)
+    }
+
     LaunchedEffect(Unit) {
-        catalog = withContext(Dispatchers.IO) { TextureCatalog.load(context) }
+        loadCatalog()
         gameStatus = withContext(Dispatchers.IO) { plugins.readTextureStatus() }
     }
 
@@ -184,7 +220,19 @@ fun TexturePackScreen(
         val all = catalog
         if (all == null) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                if (needBuild) {
+                    BuildCatalogCard(
+                        text = buildText,
+                        progress = buildProgress,
+                        gameVersion = remember { GameTextures.installedGameVersion(context) },
+                        onBuild = { buildCatalog(null) },
+                        onPickApk = {
+                            pickGameApk.launch(arrayOf("application/vnd.android.package-archive", "application/zip", "application/octet-stream", "*/*"))
+                        }
+                    )
+                } else {
+                    CircularProgressIndicator()
+                }
             }
             return@Scaffold
         }
@@ -587,13 +635,50 @@ private fun safeFileName(name: String) = name.replace(Regex("[\\\\/:*?\"<>|]"), 
 private fun originalBitmap(context: Context, e: TexEntry): Bitmap? {
     if (e.isSprite) {
         val atlasPath = "textures/atlas/${e.atlasId}.png"
-        val atlas = context.assets.open(atlasPath).use { BitmapFactory.decodeStream(it) } ?: return null
+        val atlas = GameTextures.open(context, atlasPath).use { BitmapFactory.decodeStream(it) } ?: return null
         val top = atlas.height - e.y - e.h
         val r = Rect(e.x, top, e.x + e.w, top + e.h)
         return Bitmap.createBitmap(atlas, r.left, r.top, r.width(), r.height())
     }
     val path = e.atlasAsset ?: e.previewAsset
-    return context.assets.open(path).use { BitmapFactory.decodeStream(it) }
+    return GameTextures.open(context, path).use { BitmapFactory.decodeStream(it) }
+}
+
+@Composable
+private fun BuildCatalogCard(
+    text: String?,
+    progress: Float,
+    gameVersion: String?,
+    onBuild: () -> Unit,
+    onPickApk: () -> Unit
+) {
+    val running = progress >= 0f
+    Card(Modifier.padding(16.dp).fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Каталог текстур игры", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Картинки игры не входят в EmpireForge — приложение один раз соберёт их " +
+                    "из установленной Our Empire Remake. Это займёт около минуты.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                if (gameVersion != null) "Игра установлена: версия $gameVersion" else "Игра не найдена на телефоне",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (gameVersion != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            )
+            if (running) {
+                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+            }
+            text?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            Button(onClick = onBuild, enabled = !running && gameVersion != null, modifier = Modifier.fillMaxWidth()) {
+                Text("Собрать из игры")
+            }
+            OutlinedButton(onClick = onPickApk, enabled = !running, modifier = Modifier.fillMaxWidth()) {
+                Text("Выбрать APK игры")
+            }
+        }
+    }
 }
 
 // ---------- превью ----------
@@ -635,9 +720,9 @@ private fun sampleFor(w: Int, h: Int, max: Int): Int {
 
 private fun decodeAsset(context: Context, path: String, max: Int): Bitmap? {
     val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    context.assets.open(path).use { BitmapFactory.decodeStream(it, null, b) }
+    GameTextures.open(context, path).use { BitmapFactory.decodeStream(it, null, b) }
     val o = BitmapFactory.Options().apply { inSampleSize = sampleFor(b.outWidth, b.outHeight, max) }
-    return context.assets.open(path).use { BitmapFactory.decodeStream(it, null, o) }
+    return GameTextures.open(context, path).use { BitmapFactory.decodeStream(it, null, o) }
 }
 
 private fun decodeFile(f: File, max: Int): Bitmap? {

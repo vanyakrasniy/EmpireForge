@@ -8,7 +8,7 @@ import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 
 /**
- * Папка BepInEx/plugins загрузчика (BepInEx Android Launcher), выбранная
+ * Папка BepInEx игры в FusionCore (или сразу BepInEx/plugins), выбранная
  * через системный диалог (SAF). На Android 11+ без SAF писать в чужую папку
  * нельзя, а с ним доступ к выбранному дереву сохраняется между запусками.
  *
@@ -19,8 +19,51 @@ class PluginsFolder(private val context: Context, private val settings: Settings
     private val treeUri: Uri?
         get() = settings.pluginsTreeUri?.let(Uri::parse)
 
-    private fun dir(): DocumentFile? =
+    private fun root(): DocumentFile? =
         treeUri?.let { DocumentFile.fromTreeUri(context, it) }?.takeIf { it.canWrite() }
+
+    /**
+     * Папка BepInEx, если выбрана она (а не сама plugins). Из неё берутся
+     * сборки игры для компиляции: interop/ и core/ создаёт FusionCore.
+     */
+    private fun bepInEx(): DocumentFile? = root()?.takeIf { it.name.equals("BepInEx", ignoreCase = true) }
+
+    /** Папка plugins: выбранная напрямую или BepInEx/plugins. */
+    private fun dir(): DocumentFile? {
+        val r = root() ?: return null
+        if (!r.name.equals("BepInEx", ignoreCase = true)) return r
+        return r.findFile("plugins")?.takeIf { it.isDirectory } ?: r.createDirectory("plugins")
+    }
+
+    val hasBepInEx: Boolean get() = bepInEx() != null
+
+    /**
+     * Копирует сборки игры (Assembly-CSharp, Il2Cpp*, UnityEngine*, BepInEx, Harmony)
+     * из BepInEx/interop и BepInEx/core в [refsDir]. Возвращает текст для лога.
+     */
+    fun importRefs(refsDir: java.io.File): String {
+        val b = bepInEx() ?: return "Выберите в настройках папку BepInEx игры (FusionCore), а не plugins"
+        val interop = b.findFile("interop")
+        if (interop == null || interop.listFiles().none { it.name?.endsWith(".dll", true) == true }) {
+            return "В BepInEx/interop пусто: запустите игру через FusionCore и дождитесь главного меню"
+        }
+        refsDir.mkdirs()
+        var copied = 0
+        val missing = mutableListOf<String>()
+        val sources = listOfNotNull(interop, b.findFile("core"))
+        for (name in REF_NAMES) {
+            val f = sources.firstNotNullOfOrNull { it.findFile("$name.dll") }
+            if (f == null) { missing += name; continue }
+            runCatching {
+                context.contentResolver.openInputStream(f.uri)!!.use { input ->
+                    java.io.File(refsDir, "$name.dll").outputStream().use { input.copyTo(it) }
+                }
+                copied++
+            }.onFailure { missing += name }
+        }
+        return if (missing.isEmpty()) "Сборки игры взяты из FusionCore: $copied DLL"
+        else "Сборки игры: $copied DLL, не найдено ${missing.size}: ${missing.take(5).joinToString()}"
+    }
 
     val isSet: Boolean get() = treeUri != null
 
@@ -236,15 +279,70 @@ class PluginsFolder(private val context: Context, private val settings: Settings
         const val TEXTURES_DIR = "RedModTextures"
         const val TEXTURES_DLL = "RedModTextures.dll"
 
-        const val LAUNCHER_PLUGINS =
-            "BepInEx_Launcher/com.SKGames.OurEmpireRemake/BepInEx/plugins"
+        const val FUSION_BEPINEX = "FusionCore/com.SKGames.OurEmpireRemake/BepInEx"
 
-        /** Стартовая папка для диалога выбора: plugins Launcher'а (Android 8+). */
+        /** Сборки, против которых компилируются моды (как раньше были в assets/refs). */
+        val REF_NAMES = listOf(
+            "0Harmony",
+            "Assembly-CSharp",
+            "BepInEx.Core",
+            "BepInEx.Unity.Common",
+            "BepInEx.Unity.IL2CPP",
+            "Il2CppInterop.Runtime",
+            "Il2CppMono.Security",
+            "Il2CppSystem.Configuration",
+            "Il2CppSystem.Core",
+            "Il2CppSystem.Xml",
+            "Il2CppSystem",
+            "Il2Cppmscorlib",
+            "NativeFilePicker.Runtime",
+            "NativeShare.Runtime",
+            "Unity.2D.Animation.Runtime",
+            "Unity.2D.Common.Runtime",
+            "Unity.Burst.Unsafe",
+            "Unity.Burst",
+            "Unity.Collections.LowLevel.ILSupport",
+            "Unity.Collections",
+            "Unity.InternalAPIEngineBridge.001",
+            "Unity.Mathematics",
+            "UnityEngine.AIModule",
+            "UnityEngine.AdaptivePerformanceModule",
+            "UnityEngine.AndroidJNIModule",
+            "UnityEngine.AnimationModule",
+            "UnityEngine.AudioModule",
+            "UnityEngine.CoreModule",
+            "UnityEngine.GridModule",
+            "UnityEngine.HierarchyCoreModule",
+            "UnityEngine.IMGUIModule",
+            "UnityEngine.ImageConversionModule",
+            "UnityEngine.InputForUIModule",
+            "UnityEngine.InputLegacyModule",
+            "UnityEngine.JSONSerializeModule",
+            "UnityEngine.MultiplayerModule",
+            "UnityEngine.Physics2DModule",
+            "UnityEngine.PhysicsModule",
+            "UnityEngine.PropertiesModule",
+            "UnityEngine.SharedInternalsModule",
+            "UnityEngine.SpriteShapeModule",
+            "UnityEngine.SubsystemsModule",
+            "UnityEngine.TextCoreFontEngineModule",
+            "UnityEngine.TextCoreTextEngineModule",
+            "UnityEngine.TextRenderingModule",
+            "UnityEngine.TilemapModule",
+            "UnityEngine.UI",
+            "UnityEngine.UIElementsModule",
+            "UnityEngine.UIModule",
+            "UnityEngine.UnityWebRequestModule",
+            "UnityEngine",
+            "__Generated"
+        )
+
+        /** Стартовая папка для диалога выбора: BepInEx в FusionCore (Android 8+). */
         fun initialUri(): Uri? =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 DocumentsContract.buildDocumentUri(
                     "com.android.externalstorage.documents",
-                    "primary:$LAUNCHER_PLUGINS"
+                    "primary:$FUSION_BEPINEX"
                 )
             } else null
     }
