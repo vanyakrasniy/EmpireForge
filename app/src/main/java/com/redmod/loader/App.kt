@@ -28,6 +28,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Delete
@@ -358,6 +364,7 @@ private fun ModsScreen(
     var pendingDelete by remember { mutableStateOf<ModInfo?>(null) }
     var pendingExport by remember { mutableStateOf<List<ModInfo>>(emptyList()) }
     var details by remember { mutableStateOf<ModInfo?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
@@ -379,25 +386,40 @@ private fun ModsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("EmpireForge") },
+                title = { Text("EmpireForge", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
-                    IconButton(onClick = onRescan) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Обновить список")
-                    }
+                    // Часто нужное — иконками, остальное — в меню «⋮», чтобы заголовок не переносился.
                     IconButton(onClick = onCatalog) {
                         Icon(Icons.Default.Storefront, contentDescription = "Каталог модов и обновления")
                     }
                     IconButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) {
                         Icon(Icons.Default.Download, contentDescription = "Импорт модов")
                     }
-                    IconButton(onClick = { export(mods) }, enabled = mods.isNotEmpty()) {
-                        Icon(Icons.Default.Upload, contentDescription = "Экспорт всех модов")
-                    }
-                    IconButton(onClick = onLog) {
-                        Icon(Icons.Default.Description, contentDescription = "Лог игры")
-                    }
                     IconButton(onClick = onSettings) {
                         Icon(Icons.Default.Tune, contentDescription = "Настройки")
+                    }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Ещё")
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Обновить список") },
+                                leadingIcon = { Icon(Icons.Default.Refresh, null) },
+                                onClick = { menuOpen = false; onRescan() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Экспорт всех модов") },
+                                leadingIcon = { Icon(Icons.Default.Upload, null) },
+                                enabled = mods.isNotEmpty(),
+                                onClick = { menuOpen = false; export(mods) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Лог игры") },
+                                leadingIcon = { Icon(Icons.Default.Description, null) },
+                                onClick = { menuOpen = false; onLog() }
+                            )
+                        }
                     }
                 }
             )
@@ -564,8 +586,8 @@ private fun InfoCard() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                "Включённые моды после компиляции копируются в BepInEx/plugins " +
-                    "BepInEx Launcher (папку выберите в настройках). Игру запускайте через Launcher.",
+                "Включённые моды копируются в BepInEx/plugins FusionCore " +
+                    "(папку выберите в настройках). Игру запускайте через FusionCore.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -573,6 +595,7 @@ private fun InfoCard() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ModRow(
     mod: ModInfo,
@@ -590,7 +613,9 @@ private fun ModRow(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(mod.name, style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // FlowRow: при узкой карточке (крупный шрифт) метки переносятся целиком,
+                // а не по букве в невидимый столбик, раздувающий карточку.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "v${mod.version}",
                         style = MaterialTheme.typography.bodySmall,
