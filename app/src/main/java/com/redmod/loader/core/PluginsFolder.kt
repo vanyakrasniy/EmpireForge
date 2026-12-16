@@ -490,14 +490,32 @@ class PluginsFolder(private val context: Context, private val settings: Settings
             }
         }
 
-        // 4. Пустой конфиг ломает загрузку — без него BepInEx создаст стандартный
-        b.findFile("config")?.findFile("BepInEx.cfg")?.takeIf { it.length() == 0L }?.let {
-            if (it.delete()) out += "Удалён пустой config/BepInEx.cfg — будет создан заново"
-        }
+        // 4. Конфиг: без UnityLogListening = false загрузчик в этой игре падает
+        out += fixConfig(b) ?: "✓ config/BepInEx.cfg в порядке"
 
         out += "Готово. Закройте игру полностью и запустите через FusionCore с интернетом: " +
             "первый запуск займёт несколько минут, пока BepInEx пересобирает сборки"
         return out
+    }
+
+    /**
+     * В этой игре (Unity 6000.3, IL2CPP) движок не регистрирует icall
+     * Application::SetLogCallbackDefined. BepInExFusion при [Logging] UnityLogListening = true
+     * (значение по умолчанию) вызывает его до загрузки плагинов, и весь chainloader
+     * падает с «Unable to execute IL2CPP chainloader». Выключаем эту настройку.
+     * Если конфига ещё нет — создаём с одной этой строкой, остальное BepInEx допишет сам.
+     * Возвращает текст для лога или null, если менять было нечего.
+     */
+    fun fixConfig(): String? = bepInEx()?.let { runCatching { fixConfig(it) }.getOrElse { e -> "Не удалось поправить BepInEx.cfg: ${e.message}" } }
+
+    private fun fixConfig(b: DocumentFile): String? {
+        val dir = child(b, "config") ?: return "Не удалось создать папку config"
+        val f = dir.findFile("BepInEx.cfg")
+        val text = f?.let { context.contentResolver.openInputStream(it.uri)!!.use { s -> s.bufferedReader().readText() } } ?: ""
+        val fixed = fixBepInExConfig(text)
+        if (fixed == text) return null
+        writeFile(dir, "BepInEx.cfg") { it.write(fixed.toByteArray()) }
+        return "config/BepInEx.cfg исправлен (путь к global-metadata и UnityLogListening) — без этого BepInEx не запускал моды"
     }
 
     /**
@@ -522,6 +540,7 @@ class PluginsFolder(private val context: Context, private val settings: Settings
         var copied = 0
         var removed = 0
         val errors = mutableListOf<String>()
+        fixConfig()?.let { errors += it }
         val code = syncCode(mods)
         copied += code.count { it.startsWith("Скопировано") }
         removed += code.count { it.startsWith("Убрано") }
@@ -539,6 +558,59 @@ class PluginsFolder(private val context: Context, private val settings: Settings
         const val TEXTURES_DLL = "RedModTextures.dll"
 
         const val FUSION_BEPINEX = "FusionCore/com.SKGames.OurEmpireRemake/BepInEx"
+
+        /**
+         * Метаданные IL2CPP в Android-сборке Unity лежат в Data/Managed/Metadata, а FusionCore
+         * по умолчанию ищет Data/il2cpp/Metadata — Cpp2IL падает, interop не собирается,
+         * и процесс умирает на «Could not load UnityEngine.CoreModule».
+         */
+        const val METADATA_PATH = "{GameDataPath}/Managed/Metadata/global-metadata.dat"
+
+        /** Все правки конфига FusionCore, без которых моды в этой игре не грузятся. */
+        fun fixBepInExConfig(cfg: String): String {
+            var out = setCfgValue(cfg, "IL2CPP", "GlobalMetadataPath", METADATA_PATH) { cur ->
+                // свой путь игрока не трогаем, меняем только стандартные неверные
+                cur.isEmpty() || cur.contains("/il2cpp/Metadata/") || cur.contains("/il2cpp_data/Metadata/")
+            }
+            out = disableUnityLogListening(out)
+            return out
+        }
+
+        /** Ставит `UnityLogListening = false` в секции [Logging], добавляя её при необходимости. */
+        fun disableUnityLogListening(cfg: String): String =
+            setCfgValue(cfg, "Logging", "UnityLogListening", "false") { !it.equals("false", true) }
+
+        /**
+         * Записывает `key = value` в секцию [section]. Существующее значение меняется,
+         * только если [replace] вернул true. Нет ключа — добавляется, нет секции — тоже.
+         */
+        fun setCfgValue(cfg: String, section: String, key: String, value: String, replace: (String) -> Boolean): String {
+            val nl = if ("\r\n" in cfg) "\r\n" else "\n"
+            val lines = cfg.split(Regex("\r?\n")).toMutableList()
+            var current = ""
+            var sectionAt = -1
+            for (i in lines.indices) {
+                val t = lines[i].trim()
+                if (t.startsWith("[") && t.endsWith("]")) {
+                    current = t.substring(1, t.length - 1).trim()
+                    if (current.equals(section, true)) sectionAt = i
+                    continue
+                }
+                if (current.equals(section, true) && '=' in t && !t.startsWith("#") &&
+                    t.substringBefore('=').trim().equals(key, true)
+                ) {
+                    if (!replace(t.substringAfter('=').trim())) return cfg
+                    lines[i] = "$key = $value"
+                    return lines.joinToString(nl)
+                }
+            }
+            if (sectionAt >= 0) {
+                lines.add(sectionAt + 1, "$key = $value")
+                return lines.joinToString(nl)
+            }
+            val head = cfg.trimEnd()
+            return (if (head.isEmpty()) "" else head + nl + nl) + "[$section]" + nl + nl + "$key = $value" + nl
+        }
 
         /** Что BepInEx генерирует сам при запуске. */
         private val GENERATED_DIRS = listOf("interop", "dummy", "unity-libs", "cache")

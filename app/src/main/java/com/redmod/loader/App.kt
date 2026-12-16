@@ -150,9 +150,11 @@ fun App() {
             if (settings.referenceFiles().isEmpty() && plugins.hasBepInEx) plugins.importRefs(settings.refsDir)
             if (plugins.isSet) plugins.updateTextureRuntime()
         }
+        // FusionCore создаёт BepInEx.cfg с UnityLogListening = true, а с ним моды в этой игре не грузятся.
+        val configFix = withContext(Dispatchers.IO) { runCatching { plugins.fixConfig() }.getOrNull() }
         val gameNews = withContext(Dispatchers.IO) {
             runCatching { GameWatch.check(context, plugins, settings.refsDir, repo.listMods()) }.getOrElse { emptyList() }
-        }
+        } + listOfNotNull(configFix)
         if (gameNews.isNotEmpty()) report = gameNews
         // Тихая проверка обновлений: без сети просто ничего не пишем.
         val updates = withContext(Dispatchers.IO) {
