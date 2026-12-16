@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EmpireForge — мод лоадер для Our Empire Remake</title>
+<meta name="description" content="EmpireForge — мод лоадер, редактор C#-модов и текстур паков для Our Empire Remake прямо на Android-телефоне. Без ПК.">
+<meta property="og:title" content="EmpireForge — кузница модов">
+<meta property="og:description" content="Текстур паки и C#-моды для Our Empire Remake прямо на телефоне.">
+<meta name="theme-color" content="#120a08">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%23120a08'/><path d='M14 40h36l-6 10H20z' fill='%23ff5a2a'/><path d='M18 22h28v12H18z' fill='%23ff8a3d'/><path d='M30 8l4 10h-8z' fill='%23ffc46b'/></svg>">
+<style>
+:root{
+  --bg:#0e0907; --bg2:#160e0b; --card:#1c1310; --line:#3a2620;
+  --text:#f4e9e3; --muted:#b9a59b; --red:#ff4d2a; --orange:#ff8a3d; --gold:#ffc46b;
+  --radius:16px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--orange);text-decoration:none}
+a:hover{text-decoration:underline}
+code{font:0.9em ui-monospace,"Cascadia Code",Consolas,monospace;background:#2a1b16;border:1px solid var(--line);padding:1px 6px;border-radius:6px;word-break:break-all}
+.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+
+/* nav */
+nav{position:sticky;top:0;z-index:10;background:rgba(14,9,7,.82);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:24px;height:60px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:800;color:var(--text);letter-spacing:.3px}
+.logo:hover{text-decoration:none}
+.logo svg{width:28px;height:28px}
+nav .links{display:flex;gap:20px;margin-left:auto}
+nav .links a{color:var(--muted);font-size:15px}
+nav .links a:hover{color:var(--text);text-decoration:none}
+nav .links{align-items:center}
+nav .links a.tg{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:#229ED9;color:#fff}
+nav .links a.tg:hover{background:#2aabee;color:#fff}
+nav .links a.tg svg{width:20px;height:20px;margin-left:-2px}
+.btn.tgb{background:#229ED9;border-color:transparent;color:#fff}
+@media(max-width:720px){nav .links a:not(.gh){display:none}}
+
+/* hero */
+.hero{position:relative;overflow:hidden;padding:96px 0 80px;text-align:center}
+.hero::before{content:"";position:absolute;inset:auto -20% -40% -20%;height:520px;background:radial-gradient(ellipse at center,rgba(255,90,42,.35),rgba(255,90,42,0) 65%);pointer-events:none}
+#embers{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.hero .wrap{position:relative}
+.badge{display:inline-block;padding:6px 14px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:14px;background:rgba(28,19,16,.7)}
+h1{font-size:clamp(44px,8vw,84px);line-height:1;margin:22px 0 14px;font-weight:900;letter-spacing:-2px;background:linear-gradient(180deg,#fff 10%,var(--gold) 45%,var(--red) 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p.lead{font-size:clamp(18px,2.4vw,22px);color:var(--muted);max-width:640px;margin:0 auto 34px}
+.cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:10px;padding:15px 26px;border-radius:12px;font-weight:700;font-size:17px;border:1px solid var(--line);color:var(--text);background:var(--card);transition:transform .15s,box-shadow .15s}
+.btn:hover{text-decoration:none;transform:translateY(-2px)}
+.btn.primary{background:linear-gradient(180deg,var(--orange),var(--red));border-color:transparent;color:#1a0904;box-shadow:0 10px 30px -8px rgba(255,77,42,.6)}
+.btn.primary:hover{box-shadow:0 14px 36px -8px rgba(255,77,42,.8)}
+.btn svg{width:20px;height:20px}
+.hero small{display:block;margin-top:16px;color:var(--muted);font-size:14px}
+
+/* sections */
+section{padding:80px 0;border-top:1px solid var(--line)}
+section h2{font-size:clamp(30px,4vw,42px);margin:0 0 10px;letter-spacing:-.5px}
+section .sub{color:var(--muted);margin:0 0 40px;max-width:640px}
+.grid{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:24px}
+.card h3{margin:12px 0 6px;font-size:19px}
+.card p{margin:0;color:var(--muted);font-size:15px}
+.ico{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:linear-gradient(180deg,rgba(255,138,61,.22),rgba(255,77,42,.12));border:1px solid rgba(255,138,61,.35);font-size:22px}
+.tag{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:6px;margin-left:6px;vertical-align:middle;background:#33241c;color:var(--gold)}
+
+/* steps */
+.steps{counter-reset:s;display:grid;gap:18px}
+.step{display:grid;grid-template-columns:56px 1fr;gap:18px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:24px}
+.step::before{counter-increment:s;content:counter(s);width:56px;height:56px;border-radius:14px;display:grid;place-items:center;font-size:24px;font-weight:900;color:#1a0904;background:linear-gradient(180deg,var(--gold),var(--orange))}
+.step h3{margin:4px 0 8px;font-size:20px}
+.step ol,.step ul{margin:0;padding-left:20px;color:var(--muted)}
+.step li{margin:4px 0}
+.step li b{color:var(--text)}
+.note{margin-top:18px;padding:16px 20px;border-left:3px solid var(--orange);background:var(--bg2);border-radius:0 12px 12px 0;color:var(--muted)}
+
+/* stats */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:18px;margin-top:40px}
+.stat{text-align:center;padding:22px;border:1px solid var(--line);border-radius:var(--radius);background:var(--bg2)}
+.stat b{display:block;font-size:36px;font-weight:900;color:var(--gold);line-height:1.1}
+.stat span{color:var(--muted);font-size:14px}
+
+/* faq */
+details{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 22px;margin-bottom:12px}
+summary{cursor:pointer;font-weight:700;list-style:none;display:flex;justify-content:space-between;gap:12px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";color:var(--orange);font-size:22px;line-height:1}
+details[open] summary::after{content:"−"}
+details p{color:var(--muted);margin:12px 0 0}
+
+/* final */
+.final{text-align:center;background:radial-gradient(ellipse at 50% 120%,rgba(255,77,42,.25),transparent 60%)}
+footer{border-top:1px solid var(--line);padding:30px 0;color:var(--muted);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between}
+@media(max-width:560px){.step{grid-template-columns:1fr}.step::before{width:44px;height:44px;font-size:20px}}
+@media(prefers-reduced-motion:reduce){#embers{display:none}.btn{transition:none}}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="logo" href="#">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 40h36l-6 10H20z" fill="#ff5a2a"/><path d="M18 22h28v12H18z" fill="#ff8a3d"/><path d="M30 8l4 10h-8z" fill="#ffc46b"/></svg>
+      EmpireForge
+    </a>
+    <div class="links">
+      <a href="#features">Возможности</a>
+      <a href="#guide">Установка</a>
+      <a href="#faq">Вопросы</a>
+      <a class="gh" href="https://github.com/vanyakrasniy/EmpireForge">GitHub</a>
+      <a class="gh tg" href="https://t.me/EmpireForgeOER" target="_blank" rel="noopener" aria-label="Telegram-канал EmpireForge" title="Telegram-канал @EmpireForgeOER"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z"/></svg></a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <canvas id="embers" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <span class="badge">🔥 Версия <span data-ver>1.1.2</span> · Android · бесплатно</span>
+    <h1>EmpireForge</h1>
+    <p class="lead">Кузница модов для <b>Our Empire Remake</b>. Текстур паки и C#-моды прямо на телефоне — без ПК и без правки APK игры.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/vanyakrasniy/EmpireForge/releases/latest">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+        Скачать APK
+      </a>
+      <a class="btn" href="#guide">Как установить</a>
+    </div>
+    <small>Открой ссылку с телефона → APK скачается сразу (или Assets → <code data-apk>EmpireForge-1.1.2.apk</code>)</small>
+  </div>
+</header>
+
+<section id="features">
+  <div class="wrap">
+    <h2>Что умеет</h2>
+    <p class="sub">Всё, что нужно для модов, живёт в одном приложении на телефоне.</p>
+    <div class="grid">
+      <div class="card"><div class="ico">🎨</div><h3>Текстур паки</h3><p>Замени флаги, иконки, войска и интерфейс своими картинками. Превью, поиск и фильтры по всем текстурам игры.</p></div>
+      <div class="card"><div class="ico">📦</div><h3>Каталог из игры</h3><p>Каталог картинок собирается прямо на телефоне из установленной игры — около минуты, один раз.</p></div>
+      <div class="card"><div class="ico">⚡</div><h3>Включил — играешь</h3><p>Переключатель в списке сам кладёт мод в <code>BepInEx/plugins</code>. Перезапусти игру — готово.</p></div>
+      <div class="card"><div class="ico">⌨️</div><h3>C#-моды <span class="tag">скоро</span></h3><p>Редактор и компилятор C# прямо в телефоне (Roslyn на WASM) против настоящих типов игры.</p></div>
+      <div class="card"><div class="ico">🪟</div><h3>RedUI</h3><p>UI-фреймворк для модов: окна, вкладки, слайдеры, поля ввода, графики и темы.</p></div>
+      <div class="card"><div class="ico">🛡️</div><h3>Игра не трогается</h3><p>Работает через FusionCore: APK игры не патчится, файлы игры не входят в приложение.</p></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><b>333</b><span>текстуры игры</span></div>
+      <div class="stat"><b>1696</b><span>спрайтов атласов</span></div>
+      <div class="stat"><b>0</b><span>нужно ПК</span></div>
+      <div class="stat"><b>~1 мин</b><span>сборка каталога</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="guide">
+  <div class="wrap">
+    <h2>Установка за 4 шага</h2>
+    <p class="sub">Нужен Android-телефон (64-бит, лучше от 4 ГБ RAM) и установленная Our Empire Remake.</p>
+    <div class="steps">
+      <div class="step"><div>
+        <h3>Установи FusionCore</h3>
+        <ol>
+          <li>Скачай APK со страницы <a href="https://github.com/All-Of-Us-Mods/FusionCore/releases/latest">релизов FusionCore</a> и установи (разреши установку из неизвестных источников).</li>
+          <li>Открой FusionCore и добавь в него <b>Our Empire Remake</b>.</li>
+        </ol>
+      </div></div>
+      <div class="step"><div>
+        <h3>Первый запуск игры через FusionCore</h3>
+        <ol>
+          <li>Запусти игру <b>из FusionCore</b>, не с обычной иконки.</li>
+          <li>Первый запуск долгий, несколько минут: BepInEx готовит файлы. Дождись главного меню.</li>
+          <li>Появится папка <code>FusionCore/com.SKGames.OurEmpireRemake/BepInEx/</code>.</li>
+        </ol>
+      </div></div>
+      <div class="step"><div>
+        <h3>Установи EmpireForge</h3>
+        <ol>
+          <li><a href="https://github.com/vanyakrasniy/EmpireForge/releases/latest">Скачай APK</a> и установи.</li>
+          <li><b>Настройки</b> → «Папка игры (FusionCore)» → <b>Выбрать папку</b> → <code>FusionCore/com.SKGames.OurEmpireRemake/BepInEx</code> → «Использовать эту папку».</li>
+        </ol>
+      </div></div>
+      <div class="step"><div>
+        <h3>Сделай первый текстур пак</h3>
+        <ol>
+          <li>На главном экране <b>«+»</b> → <b>«Текстур пак»</b>, дай ему имя.</li>
+          <li>При первом открытии нажми <b>«Собрать из игры»</b>.</li>
+          <li>Выбери картинку и замени своей.</li>
+          <li>Включи пак переключателем, полностью закрой игру и запусти снова <b>через FusionCore</b>.</li>
+        </ol>
+      </div></div>
+    </div>
+    <div class="note">Обновил игру? Настройки → «Каталог текстур игры» → <b>Сбросить каталог</b>: при следующем открытии пака он соберётся заново.</div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <h2>Если не работает</h2>
+    <p class="sub">Частые вопросы и что проверить.</p>
+    <details><summary>Мода нет в игре</summary><p>Проверь, что игра запущена через FusionCore, а не с обычной иконки, и что мод включён переключателем в EmpireForge.</p></details>
+    <details><summary>Где смотреть ошибки?</summary><p>Лог лежит в <code>FusionCore/com.SKGames.OurEmpireRemake/BepInEx/LogOutput.log</code> — там видно, загрузился ли плагин и какая ошибка.</p></details>
+    <details><summary>Каталог текстур не собирается</summary><p>Обнови игру до последней версии или нажми «Выбрать APK игры» и укажи её APK вручную.</p></details>
+    <details><summary>Нужен ли ПК или root?</summary><p>Нет. Всё делается на телефоне, root не нужен, APK игры не изменяется.</p></details>
+    <details><summary>Как писать свои моды?</summary><p>Полный гайд — в <a href="https://github.com/vanyakrasniy/EmpireForge/blob/main/docs/MODDING.md">docs/MODDING.md</a>, готовые примеры — в <a href="https://github.com/vanyakrasniy/EmpireForge/tree/main/examples">examples</a>.</p></details>
+  </div>
+</section>
+
+<section class="final">
+  <div class="wrap">
+    <h2>Раскали свою империю</h2>
+    <p class="sub" style="margin:0 auto 30px">Бесплатно и с открытым кодом.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/vanyakrasniy/EmpireForge/releases/latest">Скачать EmpireForge <span data-ver>1.1.2</span></a>
+      <a class="btn" href="https://github.com/vanyakrasniy/EmpireForge">Исходники на GitHub</a>
+      <a class="btn tgb" href="https://t.me/EmpireForgeOER" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z"/></svg>Telegram-канал</a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>EmpireForge — неофициальный фанатский проект, не связан с разработчиком игры.</span>
+    <a href="https://github.com/vanyakrasniy/EmpireForge">github.com/vanyakrasniy/EmpireForge</a>
+  </div>
+</footer>
+
+<script>
+// Версия и прямая ссылка на APK — из последнего релиза на GitHub.
+// В HTML вписана запасная версия: если API недоступен, остаётся она и ссылка на releases/latest.
+(() => {
+  const REPO = 'vanyakrasniy/EmpireForge';
+  const KEY = 'ef-latest';
+  const apply = (r) => {
+    if (!r || !r.ver) return;
+    document.querySelectorAll('[data-ver]').forEach(e => e.textContent = r.ver);
+    if (r.apk) document.querySelectorAll('[data-apk]').forEach(e => e.textContent = r.apk);
+    if (r.url) document.querySelectorAll(`a[href="https://github.com/${REPO}/releases/latest"]`)
+      .forEach(a => a.href = r.url);
+  };
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem(KEY)); } catch (_) {}
+  apply(cached);
+  // GitHub без токена даёт 60 запросов в час на IP, поэтому кэш на 10 минут.
+  if (cached && Date.now() - cached.t < 600000) return;
+  fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } })
+    .then(res => res.ok ? res.json() : Promise.reject(res.status))
+    .then(j => {
+      const asset = (j.assets || []).find(a => /\.apk$/i.test(a.name));
+      const r = { ver: String(j.tag_name || '').replace(/^v/i, ''), apk: asset && asset.name,
+                  url: asset && asset.browser_download_url, t: Date.now() };
+      apply(r);
+      try { localStorage.setItem(KEY, JSON.stringify(r)); } catch (_) {}
+    })
+    .catch(() => {});
+})();
+
+(() => {
+  const c = document.getElementById('embers');
+  if (!c || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const x = c.getContext('2d');
+  let w, h, ps = [];
+  const resize = () => { w = c.width = c.offsetWidth * devicePixelRatio; h = c.height = c.offsetHeight * devicePixelRatio; };
+  const spawn = (init) => ({ x: Math.random() * w, y: init ? Math.random() * h : h + 10, r: (Math.random() * 2 + .6) * devicePixelRatio, vy: (Math.random() * .6 + .3) * devicePixelRatio, vx: (Math.random() - .5) * .3 * devicePixelRatio, a: Math.random() * .6 + .3, hue: 15 + Math.random() * 30 });
+  resize(); addEventListener('resize', resize);
+  for (let i = 0; i < 70; i++) ps.push(spawn(true));
+  (function tick() {
+    x.clearRect(0, 0, w, h);
+    for (const p of ps) {
+      p.y -= p.vy; p.x += p.vx + Math.sin(p.y / 40) * .2;
+      if (p.y < -10) Object.assign(p, spawn(false));
+      x.beginPath(); x.arc(p.x, p.y, p.r, 0, 7);
+      x.fillStyle = `hsla(${p.hue},100%,60%,${p.a * Math.min(1, p.y / h * 1.5)})`;
+      x.shadowBlur = 12; x.shadowColor = `hsl(${p.hue},100%,55%)`;
+      x.fill();
+    }
+    requestAnimationFrame(tick);
+  })();
+})();
+</script>
+</body>
+</html>
