@@ -17,6 +17,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Error
@@ -80,6 +86,7 @@ fun LogScreen(plugins: PluginsFolder, onBack: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var filter by remember { mutableStateOf(LogFilter.PROBLEMS) }
     var copied by remember { mutableStateOf(false) }
+    var repairResult by remember { mutableStateOf<String?>(null) }
 
     fun load() {
         scope.launch {
@@ -156,6 +163,19 @@ fun LogScreen(plugins: PluginsFolder, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item { SummaryCard(report) }
+            if (!report.chainloaderDone) item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (report.brokenLoader) "BepInEx сломан: не смог запустить загрузчик плагинов. " +
+                            "Обычно помогает восстановление — оно пересоберёт файлы BepInEx."
+                        else "Если игра так и не загрузилась, попробуйте восстановить BepInEx.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (report.brokenLoader) BAD else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    RepairBepInExButton(plugins) { repairResult = it }
+                    repairResult?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
             if (copied) item {
                 Text("Лог скопирован", style = MaterialTheme.typography.bodySmall, color = OK)
             }
@@ -227,6 +247,49 @@ private fun SummaryCard(r: GameLog.Report) {
             )
         }
     }
+}
+
+/**
+ * Кнопка «Восстановить BepInEx» с подтверждением. [onResult] получает отчёт
+ * (строки через перевод строки).
+ */
+@Composable
+fun RepairBepInExButton(plugins: PluginsFolder, onResult: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var ask by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    OutlinedButton(enabled = !busy, onClick = { ask = true }) {
+        if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        else Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Восстановить BepInEx")
+    }
+    if (ask) AlertDialog(
+        onDismissRequest = { ask = false },
+        title = { Text("Восстановить BepInEx?") },
+        text = {
+            Text(
+                "Приложение проверит ядро BepInEx, создаст недостающие папки и удалит " +
+                    "сгенерированные сборки (interop, dummy, unity-libs, cache) — BepInEx " +
+                    "соберёт их заново.\n\nМоды и настройки не трогаются. Закройте игру перед этим. " +
+                    "Следующий запуск займёт несколько минут и нужен интернет."
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                ask = false
+                busy = true
+                scope.launch {
+                    val lines = withContext(Dispatchers.IO) {
+                        runCatching { plugins.repairBepInEx() }.getOrElse { listOf("Ошибка: ${it.message}") }
+                    }
+                    busy = false
+                    onResult(lines.joinToString("\n"))
+                }
+            }) { Text("Восстановить") }
+        },
+        dismissButton = { TextButton(onClick = { ask = false }) { Text("Отмена") } }
+    )
 }
 
 @Composable

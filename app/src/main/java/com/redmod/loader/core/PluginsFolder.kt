@@ -72,19 +72,106 @@ class PluginsFolder(private val context: Context, private val settings: Settings
 
     val isSet: Boolean get() = treeUri != null
 
-    /** Человекочитаемый путь, например primary:BepInEx_Launcher/.../plugins. */
+    /**
+     * Человекочитаемый путь, например primary:FusionCore/.../BepInEx. Сохранённый URI
+     * может указывать на папку внутри выданного дерева — тогда берём её id.
+     */
     val label: String?
-        get() = treeUri?.let { runCatching { DocumentsContract.getTreeDocumentId(it) }.getOrNull() }
-
-    /** Запоминает папку из OpenDocumentTree и берёт постоянное разрешение. */
-    fun select(uri: Uri) {
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        treeUri?.takeIf { it != uri }?.let { old ->
-            runCatching { context.contentResolver.releasePersistableUriPermission(old, flags) }
+        get() = treeUri?.let { u ->
+            runCatching {
+                if (DocumentsContract.isDocumentUri(context, u)) DocumentsContract.getDocumentId(u)
+                else DocumentsContract.getTreeDocumentId(u)
+            }.getOrNull()
         }
-        context.contentResolver.takePersistableUriPermission(uri, flags)
-        settings.pluginsTreeUri = uri.toString()
+
+    /** Выбрана plugins (или другая папка внутри BepInEx), а не сама BepInEx. */
+    val isInsideBepInEx: Boolean
+        get() = label?.let { id -> bepInExIndex(id).let { it >= 0 && it < segments(id).lastIndex } } == true
+
+    /** Итог выбора папки. */
+    sealed interface SelectResult {
+        /** Сохранено. [note] — что исправлено автоматически. */
+        data class Ok(val note: String?) : SelectResult
+        /**
+         * Выбрана папка внутри BepInEx (обычно plugins): к родителю доступа нет,
+         * нужно выбрать ещё раз — диалог открыть на [initial].
+         */
+        data class NeedBepInEx(val initial: Uri, val message: String) : SelectResult
     }
+
+    private val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+
+    /**
+     * Запоминает папку из OpenDocumentTree и берёт постоянное разрешение.
+     * Исправляет частую ошибку выбора:
+     *  - выбрана папка выше BepInEx (FusionCore, папка игры, вся память) —
+     *    сразу переходим вниз на BepInEx, доступ к ней уже есть;
+     *  - выбрана папка внутри BepInEx (plugins, config…) — если доступ к BepInEx
+     *    выдан раньше, берём его, иначе просим выбрать ещё раз, открыв диалог на BepInEx.
+     */
+    fun select(uri: Uri): SelectResult {
+        context.contentResolver.takePersistableUriPermission(uri, flags)
+        val treeId = DocumentsContract.getTreeDocumentId(uri)
+        val authority = uri.authority ?: "com.android.externalstorage.documents"
+        val idx = bepInExIndex(treeId)
+        val segs = segments(treeId)
+
+        // уже BepInEx
+        if (idx >= 0 && idx == segs.lastIndex) return store(uri, null)
+
+        // внутри BepInEx: поднимаемся, если есть доступ к ней или выше
+        if (idx >= 0) {
+            val target = volume(treeId) + ":" + segs.take(idx + 1).joinToString("/")
+            val granted = context.contentResolver.persistedUriPermissions
+                .filter { it.isWritePermission }
+                .map { it.uri }
+                .firstOrNull { p ->
+                    val pid = runCatching { DocumentsContract.getTreeDocumentId(p) }.getOrNull() ?: return@firstOrNull false
+                    target == pid || target.startsWith(if (pid.endsWith(":")) pid else "$pid/")
+                }
+            if (granted != null) {
+                val doc = DocumentsContract.buildDocumentUriUsingTree(granted, target)
+                if (DocumentFile.fromTreeUri(context, doc)?.isDirectory == true) {
+                    runCatching { context.contentResolver.releasePersistableUriPermission(uri, flags) }
+                    return store(doc, "Выбрана ${segs.last()} — переключено на BepInEx")
+                }
+            }
+            // пока сохраняем выбранную: моды в plugins ставить можно
+            store(uri, null)
+            return SelectResult.NeedBepInEx(
+                DocumentsContract.buildDocumentUri(authority, target),
+                "Вы выбрали папку ${segs.last()}, а нужна BepInEx (на уровень выше). " +
+                    "Сейчас откроется выбор сразу на ней — нажмите «Использовать эту папку»"
+            )
+        }
+
+        // выше BepInEx: ищем FusionCore/.../BepInEx внутри выбранного
+        val wanted = volume(treeId) + ":" + FUSION_BEPINEX
+        val prefix = if (treeId.endsWith(":")) treeId else "$treeId/"
+        if (wanted.startsWith(prefix)) {
+            val doc = DocumentsContract.buildDocumentUriUsingTree(uri, wanted)
+            if (runCatching { DocumentFile.fromTreeUri(context, doc)?.isDirectory }.getOrNull() == true) {
+                return store(doc, "Найдена папка BepInEx внутри выбранной — используется она")
+            }
+        }
+        // другая раскладка (свой лаунчер, сразу plugins где-то ещё) — как выбрал пользователь
+        return store(uri, null)
+    }
+
+    /** Сохраняет выбор и отпускает разрешения на старые папки, которые больше не нужны. */
+    private fun store(uri: Uri, note: String?): SelectResult {
+        val keep = DocumentsContract.buildTreeDocumentUri(uri.authority, DocumentsContract.getTreeDocumentId(uri))
+        context.contentResolver.persistedUriPermissions
+            .map { it.uri }
+            .filter { it != keep }
+            .forEach { runCatching { context.contentResolver.releasePersistableUriPermission(it, flags) } }
+        settings.pluginsTreeUri = uri.toString()
+        return SelectResult.Ok(note)
+    }
+
+    private fun volume(docId: String) = docId.substringBefore(':')
+    private fun segments(docId: String) = docId.substringAfter(':').split('/').filter { it.isNotEmpty() }
+    private fun bepInExIndex(docId: String) = segments(docId).indexOfLast { it.equals("BepInEx", ignoreCase = true) }
 
     /** Все моды из папки модов — для проверки зависимостей и порядка паков. */
     private fun allMods(): List<ModInfo> = runCatching { ModRepository(settings.modsDir).listMods() }.getOrElse { emptyList() }
@@ -355,6 +442,65 @@ class PluginsFolder(private val context: Context, private val settings: Settings
     }
 
     /**
+     * Проверка и починка BepInEx. Частая поломка — испорченные сгенерированные
+     * сборки (interop, dummy, unity-libs, cache): в логе «Sequence contains more
+     * than one element» от Il2CppInterop и «Unable to execute IL2CPP chainloader».
+     * Их удаляем — BepInEx создаст заново при следующем запуске (нужен интернет).
+     * Ядро (core) приложение восстановить не может: только сообщает, чего нет.
+     * Моды в plugins и настройки не трогаются.
+     */
+    fun repairBepInEx(): List<String> {
+        val r = root() ?: return listOf("Папка BepInEx не выбрана или недоступна (Настройки)")
+        val b = bepInEx() ?: return listOf(
+            "Выбрана папка ${r.name}, а нужна сама папка BepInEx ($FUSION_BEPINEX). Выберите её в настройках"
+        )
+        val out = mutableListOf<String>()
+
+        // 1. Ядро
+        val core = b.findFile("core")?.takeIf { it.isDirectory }
+        if (core == null) {
+            out += "✗ Нет папки core — BepInEx не установлен. Переустановите игру в FusionCore"
+        } else {
+            val files = core.listFiles()
+            val names = files.mapNotNull { it.name?.lowercase() }.toSet()
+            val missing = CORE_FILES.filter { "${it.lowercase()}.dll" !in names }
+            // Копии вроде «0Harmony (1).dll» или «X - Copy.dll» грузятся вместе с оригиналом.
+            val copies = files.filter { f -> f.name?.let { COPY_NAME.matches(it) } == true }
+            copies.forEach { f -> if (f.delete()) out += "Удалена копия в core: ${f.name}" }
+            val empty = files.filter { it.isFile && it.name?.endsWith(".dll", true) == true && it.length() == 0L }
+            if (missing.isEmpty() && empty.isEmpty()) out += "✓ Ядро BepInEx на месте (${files.count { it.name?.endsWith(".dll", true) == true }} DLL)"
+            else out += "✗ Ядро BepInEx повреждено" +
+                (if (missing.isNotEmpty()) ", нет: ${missing.joinToString()}" else "") +
+                (if (empty.isNotEmpty()) ", пустые: ${empty.joinToString { it.name ?: "" }}" else "") +
+                ". Переустановите игру в FusionCore — приложение само это не починит"
+        }
+
+        // 2. Сгенерированные сборки — удаляем, BepInEx соберёт заново
+        for (name in GENERATED_DIRS) {
+            val d = b.findFile(name) ?: continue
+            out += if (d.delete()) "Очищено $name/ — BepInEx создаст заново" else "Не удалось удалить $name/"
+        }
+
+        // 3. Недостающие папки
+        for (name in REQUIRED_DIRS) {
+            val d = b.findFile(name)
+            if (d != null && !d.isDirectory) d.delete()
+            if (d == null || !d.isDirectory) {
+                out += if (b.createDirectory(name) != null) "Создана папка $name/" else "Не удалось создать $name/"
+            }
+        }
+
+        // 4. Пустой конфиг ломает загрузку — без него BepInEx создаст стандартный
+        b.findFile("config")?.findFile("BepInEx.cfg")?.takeIf { it.length() == 0L }?.let {
+            if (it.delete()) out += "Удалён пустой config/BepInEx.cfg — будет создан заново"
+        }
+
+        out += "Готово. Закройте игру полностью и запустите через FusionCore с интернетом: " +
+            "первый запуск займёт несколько минут, пока BepInEx пересобирает сборки"
+        return out
+    }
+
+    /**
      * C#-моды: включённые и без ошибок зависимостей — в plugins, остальные — оттуда.
      * Вызывается после любого переключения: включение зависимости разблокирует
      * зависящие моды, а включение конфликтующего — убирает их обоих.
@@ -393,6 +539,21 @@ class PluginsFolder(private val context: Context, private val settings: Settings
         const val TEXTURES_DLL = "RedModTextures.dll"
 
         const val FUSION_BEPINEX = "FusionCore/com.SKGames.OurEmpireRemake/BepInEx"
+
+        /** Что BepInEx генерирует сам при запуске. */
+        private val GENERATED_DIRS = listOf("interop", "dummy", "unity-libs", "cache")
+        private val REQUIRED_DIRS = listOf("config", "plugins", "patchers")
+        private val COPY_NAME = Regex("""(?i).+?(\s*\(\d+\)|\s*-\s*(Copy|Копия)(\s*\(\d+\))?)\.dll""")
+
+        /** Без этих DLL в core BepInEx IL2CPP не стартует. */
+        private val CORE_FILES = listOf(
+            "0Harmony", "BepInEx.Core", "BepInEx.Preloader.Core", "BepInEx.Unity.Common",
+            "BepInEx.Unity.IL2CPP", "Il2CppInterop.Common", "Il2CppInterop.Generator",
+            "Il2CppInterop.HarmonySupport", "Il2CppInterop.Runtime", "Cpp2IL.Core", "LibCpp2IL",
+            "AsmResolver", "AsmResolver.DotNet", "AsmResolver.PE", "AsmResolver.PE.File",
+            "Mono.Cecil", "MonoMod.Core", "MonoMod.RuntimeDetour", "MonoMod.Utils",
+            "SemanticVersioning"
+        )
 
         /** Сборки, против которых компилируются моды (как раньше были в assets/refs). */
         val REF_NAMES = listOf(

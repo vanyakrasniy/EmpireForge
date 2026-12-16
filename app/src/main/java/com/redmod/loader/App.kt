@@ -1123,21 +1123,35 @@ private fun SettingsScreen(
     var debugInspector by remember { mutableStateOf(settings.debugInspector) }
     var pluginsLabel by remember { mutableStateOf(plugins.label) }
 
+    // Повторный выбор, если игрок выбрал plugins вместо BepInEx (лаунчер объявлен ниже).
+    var reselect by remember { mutableStateOf<android.net.Uri?>(null) }
+
     val pickPlugins = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
-            runCatching { plugins.select(uri) }
+            val result = runCatching { plugins.select(uri) }
                 .onFailure { status = "Не удалось получить доступ к папке: ${it.message}" }
+                .getOrNull()
             pluginsLabel = plugins.label
+            val note = when (result) {
+                is PluginsFolder.SelectResult.Ok -> result.note
+                is PluginsFolder.SelectResult.NeedBepInEx -> { reselect = result.initial; result.message }
+                null -> null
+            }
             scope.launch {
-                status = withContext(Dispatchers.IO) {
+                status = (note?.let { "$it\n" } ?: "") + withContext(Dispatchers.IO) {
                     val refsMsg = if (plugins.hasBepInEx) plugins.importRefs(settings.refsDir) + "\n" else ""
                     refsMsg + plugins.syncAll(ModRepository(settings.modsDir).listMods())
                 }
                 refs = settings.referenceFiles()
             }
         }
+    }
+
+    // Открываем выбор сразу на BepInEx, чтобы игроку осталось только подтвердить.
+    LaunchedEffect(reselect) {
+        reselect?.let { kotlinx.coroutines.delay(400); reselect = null; pickPlugins.launch(it) }
     }
 
     val importApk = rememberLauncherForActivityResult(
@@ -1244,6 +1258,14 @@ private fun SettingsScreen(
                         color = if (pluginsLabel != null) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.error
                     )
+                    if (pluginsLabel != null && plugins.isInsideBepInEx) {
+                        Text(
+                            "Выбрана папка внутри BepInEx — лог, сборки игры и восстановление не работают. " +
+                                "Нажмите «Выбрать папку» и выберите саму BepInEx.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     Text(
                         "Выберите ${PluginsFolder.FUSION_BEPINEX} во внутренней памяти. " +
                             "Оттуда берутся сборки игры для компиляции, а включённые моды " +
@@ -1266,6 +1288,15 @@ private fun SettingsScreen(
                                 }
                             }
                         ) { Text("Синхронизировать") }
+                    }
+                    if (pluginsLabel != null) {
+                        RepairBepInExButton(plugins) { status = it }
+                        Text(
+                            "Если игра не запускается или в логе «Unable to execute IL2CPP chainloader»: " +
+                                "проверяет BepInEx, создаёт недостающие папки и пересобирает его файлы. Моды не трогаются.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

@@ -34,7 +34,9 @@ object GameLog {
         val plugins: List<Plugin>,
         val textures: Textures?,
         val errors: Int,
-        val warnings: Int
+        val warnings: Int,
+        /** «Unable to execute IL2CPP chainloader» и т.п.: сломан сам BepInEx, а не мод. */
+        val brokenLoader: Boolean = false
     )
 
     private val HEADER = Regex("""^\[(Fatal|Error|Warning|Message|Info|Debug)\s*:\s*(.*?)]\s?(.*)$""")
@@ -122,7 +124,11 @@ object GameLog {
             plugins = plugins,
             textures = textures,
             errors = entries.count { it.level <= Level.ERROR },
-            warnings = entries.count { it.level == Level.WARNING }
+            warnings = entries.count { it.level == Level.WARNING },
+            brokenLoader = entries.any {
+                (it.level == Level.FATAL && it.source == "BepInEx") ||
+                    (it.level <= Level.ERROR && it.source == "Il2CppInterop")
+            }
         )
     }
 }
